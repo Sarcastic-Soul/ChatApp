@@ -121,7 +121,7 @@ Good to know:
 ## Architecture
 
 <p align="center">
-  <img alt="ChatApp architecture" src="./docs/architecture.svg">
+  <img alt="ChatApp architecture: the parts inside the browser and the server, the services they use, and the four steps a message takes" src="./docs/architecture.svg">
 </p>
 
 ## How it works

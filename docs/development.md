@@ -167,7 +167,8 @@ ChatApp/
 ├── deploy/
 │   └── nginx-lb.conf     # Load balancer for the three-server setup
 ├── docs/
-│   ├── architecture.d2   # Architecture diagram source
+│   ├── architecture.svg  # Architecture diagram, edited by hand (architecture.png is a copy for slides)
+│   ├── architecture-simple.svg  # The same system in one short story, for talks
 │   ├── benchmarks/       # Cache and load test results
 │   ├── how-it-works.md   # Delivery, scaling, encryption and search in detail
 │   ├── testing.md        # What the tests cover, and the benchmarks
@@ -198,10 +199,6 @@ ChatApp/
 
 ## Diagram and API reference
 
-The architecture diagram is written in [D2](https://d2lang.com) (`docs/architecture.d2`). To redraw it after a change:
-
-```bash
-d2 docs/architecture.d2 docs/architecture.svg
-```
+The architecture diagram is a hand-written SVG (`docs/architecture.svg`). To change it, edit the text and coordinates in the file and open it in a browser to check. `docs/architecture.png` is a copy for slides, so export it again after a change.
 
 The API reference page reads [`frontend/public/openapi.json`](../frontend/public/openapi.json), which is built from the same zod schemas the server checks input with. After changing a route, run `pnpm run openapi` in `backend/`. Locally the page is at http://localhost:3000/docs.
