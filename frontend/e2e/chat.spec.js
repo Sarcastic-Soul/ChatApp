@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 
 const stamp = Date.now().toString(36);
 
@@ -51,9 +51,9 @@ const fakeMediaHost = async (context, uploads) => {
 
 const isSend = (request) => request.method() === "POST" && request.url().includes("/api/messages/send/");
 
-test("two people chat in real time", async ({ browser }) => {
-    const aliceContext = await browser.newContext();
-    const bobContext = await browser.newContext();
+test("two people chat in real time", async ({ newContext }) => {
+    const aliceContext = await newContext();
+    const bobContext = await newContext();
     const uploads = [];
     await fakeMediaHost(aliceContext, uploads);
     await fakeMediaHost(bobContext, uploads);
@@ -140,7 +140,7 @@ test("two people chat in real time", async ({ browser }) => {
 
     // On a new browser Bob unlocks his key with the passphrase and can
     // read the history
-    const bobLaptop = await (await browser.newContext()).newPage();
+    const bobLaptop = await (await newContext()).newPage();
     await bobLaptop.goto("/login");
     await bobLaptop.getByRole("textbox", { name: "Username" }).fill(`bob_${stamp}`);
     await bobLaptop.getByRole("textbox", { name: "Password", exact: true }).fill("password123");
@@ -159,10 +159,10 @@ test("two people chat in real time", async ({ browser }) => {
     await bobLaptop.context().close();
 });
 
-test("a group chat is encrypted for every member", async ({ browser }) => {
+test("a group chat is encrypted for every member", async ({ newContext }) => {
     const people = [];
     for (const name of ["Dana", "Eli", "Farah"]) {
-        const page = await (await browser.newContext()).newPage();
+        const page = await (await newContext()).newPage();
         await signUp(page, `${name} Group`, `${name.toLowerCase()}_${stamp}`);
         people.push(page);
     }
@@ -265,16 +265,22 @@ test("the demo account's chats are encrypted and readable", async ({ page }) => 
     expect(sent.e2ee.epoch).toBe(1);
     expect(sent.newKey).toBeUndefined();
     await expect(chat.getByText("Sent with the seeded key")).toBeVisible();
+
+    // The emoji picker's pictures come from a CDN the policy has to allow
+    await page.context().route("https://cdn.jsdelivr.net/**", (route) => route.fulfill({ body: PHOTO, contentType: "image/png" }));
+    await chat.getByRole("button", { name: "Add emoji" }).click();
+    const emoji = page.locator(".epr-emoji-img").first();
+    await expect.poll(() => emoji.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
 });
 
-test("a chat with someone who has no key can't be written in", async ({ browser }) => {
-    const hugo = await browser.newContext();
+test("a chat with someone who has no key can't be written in", async ({ newContext }) => {
+    const hugo = await newContext();
     const signup = await hugo.request.post("/api/auth/signup", {
         data: { fullName: "Hugo Nokey", username: `hugo_${stamp}`, password: "password123", confirmPassword: "password123" },
     });
     const { _id: hugoId } = await signup.json();
 
-    const ivy = await (await browser.newContext()).newPage();
+    const ivy = await (await newContext()).newPage();
     await signUp(ivy, "Ivy Test", `ivy_${stamp}`);
     // A call log is the one thing that can start such a chat today
     const call = await ivy.request.post(`/api/messages/send/${hugoId}`, {

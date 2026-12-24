@@ -45,17 +45,16 @@ export default defineConfig({
             },
         },
         {
-            // Benchmarks time the production build, not the dev server
-            command: process.env.BENCH
-                ? `pnpm exec vite build && pnpm exec vite preview --host ${HOST} --port ${APP_PORT} --strictPort`
-                : `pnpm exec vite --host ${HOST} --port ${APP_PORT} --strictPort`,
+            // The production build under the Content-Security-Policy from
+            // vercel.json, which the dev server's own scripts would break
+            command: `pnpm exec vite build && pnpm exec vite preview --host ${HOST} --port ${APP_PORT} --strictPort`,
             url: `http://${HOST}:${APP_PORT}`,
             timeout: 120_000,
             // NODE_ENV leaks in from the test runner, and a development
             // NODE_ENV makes vite build ship React's slower dev build
             env: {
                 VITE_API_URL: `http://${HOST}:${API_PORT}`,
-                ...(process.env.BENCH && { NODE_ENV: "production" }),
+                NODE_ENV: "production",
             },
         },
     ],

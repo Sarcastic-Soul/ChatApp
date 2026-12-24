@@ -109,6 +109,7 @@ Good to know:
 - **Safety numbers:** compare a number with the other person to check nobody swapped their key, and get a warning in the chat if a key changes later
 - **Passphrase backup** of your key, so a new browser can read your history. The app makes the passphrase and lets you keep it as a text file or a QR code; the server never sees it.
 - **AES-256 encryption at rest** for the little the server writes or reads itself: call logs, group notices and messages from before encryption was always on
+- **Content-Security-Policy:** the browser is told which scripts and servers the app uses, so anything else stands out. It only reports for now; the browser tests run with it enforced.
 - **Profanity is masked** (`****`) in the browser, before a message is encrypted and sent
 - **Private profiles** don't show up in user lists, and can't be messaged by new people or added to groups
 
@@ -160,7 +161,7 @@ The full write-up, with the delivery, scaling and encryption details, is in [doc
 | --- | --- | --- |
 | Backend | 193 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
 | Frontend | 94 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
-| End to end | 6 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the Vite app |
+| End to end | 8 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the production build of the app |
 
 GitHub Actions runs all three suites, ESLint and the production build on every push. What each suite checks is in [docs/testing.md](docs/testing.md).
 

@@ -8,6 +8,7 @@ Everything deploys from `main`.
 
 - **Root directory:** `frontend`
 - **Routing:** `vercel.json` forwards `/api/*` to the Render backend and sends every other path to `index.html`
+- **Headers:** `vercel.json` also sends the [Content-Security-Policy](how-it-works.md#content-security-policy). It names the Render host, so change it there too if the backend moves
 - **Variables:** set `VITE_API_URL` to the Render URL
 
 ## Backend (Render)

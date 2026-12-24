@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -21,11 +22,37 @@ const docsPage = {
     },
 };
 
+// `vite preview` gets the Content-Security-Policy from vercel.json, so the
+// Playwright tests run under it. It's always enforced here, even while
+// production only reports, and the live backend is swapped for the local one.
+const cspPreview = (apiUrl) => ({
+    name: "csp-preview",
+    configurePreviewServer(server) {
+        const config = JSON.parse(readFileSync(new URL("./vercel.json", import.meta.url), "utf8"));
+        const live = new URL(config.rewrites.find(({ source }) => source.startsWith("/api")).destination).host;
+        const local = new URL(apiUrl);
+        const policy = (isDocs) =>
+            config.headers
+                .find(({ source }) => source.startsWith("/docs") === isDocs)
+                .headers.find(({ key }) => key.startsWith("Content-Security-Policy"))
+                .value.replace(`https://${live}`, local.origin)
+                .replace(`wss://${live}`, local.origin.replace(/^http/, "ws"));
+        const app = policy(false);
+        const docs = policy(true);
+
+        server.middlewares.use((req, res, next) => {
+            if (req.url === "/docs" || req.url === "/docs/") req.url = "/docs/index.html";
+            res.setHeader("Content-Security-Policy", req.url.startsWith("/docs/") ? docs : app);
+            next();
+        });
+    },
+});
+
 export default defineConfig(({ mode }) => {
     const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
 
     return {
-        plugins: [react(), docsPage],
+        plugins: [react(), docsPage, cspPreview(env.VITE_API_URL || "http://localhost:5000")],
         server: {
             port: 3000,
             // REST calls use same-origin /api paths. In dev they are proxied to

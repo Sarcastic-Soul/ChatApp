@@ -80,6 +80,9 @@ otherwise.
   - [x] Private key in IndexedDB as a non-extractable `CryptoKey`
   - [x] Profanity filter in the browser, consent before magic reply, search
         on the device, "New message" push notifications
+- [ ] **Content-Security-Policy** on the frontend
+  - [x] Report-only header in `vercel.json`, enforced in the browser tests
+  - [ ] Enforce it in production once the live site logs nothing
 - [ ] **Safety numbers:** show a code per chat that both people can compare,
       so a swapped public key gets noticed
 - [ ] **Encrypt media** before it goes to Cloudinary

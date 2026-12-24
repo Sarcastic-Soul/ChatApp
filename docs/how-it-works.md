@@ -10,6 +10,7 @@
 | [Delivery](#delivery) | Outbox, client-made IDs and per-chat sequence numbers |
 | [Several servers](#several-servers) | Redis joins the Socket.IO servers together |
 | [End-to-end encryption](#end-to-end-encryption) | Keys made in the browser; the server only sees ciphertext |
+| [Content-Security-Policy](#content-security-policy) | A list of the scripts and servers the page may use |
 | [Encryption at rest](#encryption-at-rest) | AES-256-CBC for text the server can read |
 | [Search](#search) | In the browser for messages, on the server for call logs and old plain messages |
 | [Input checks](#input-checks) | zod schemas on every route and socket event |
@@ -148,6 +149,23 @@ It's always on. The browser never sends a message as plain text, and the server 
 | Push notifications | Say "New message" instead of the text |
 | Magic reply | Sends recent messages to Groq as plain text, after asking |
 | Search | Only finds encrypted messages already in this browser's cache |
+
+## Content-Security-Policy
+
+A script that got into the page couldn't copy the private key out, but it could use it, and read the messages saved in the browser. This header tells the browser what the page may load and where it may connect. It's set in `frontend/vercel.json`.
+
+| Kind | Allowed |
+| --- | --- |
+| Scripts | The app's own files, nothing inline |
+| Connections | The app, the Render backend (`https` and `wss`) and Cloudinary |
+| Images | The app, Cloudinary, the emoji picker's CDN folder, and `blob:` and `data:` for decrypted photos and previews |
+| Video and audio | The app, Cloudinary and `blob:` |
+| Styles | The app's own and inline ones, which Mantine needs |
+
+- **It only reports for now** (`Content-Security-Policy-Report-Only`): the browser logs what it would block to its console. To turn it on, rename both headers in `vercel.json` to `Content-Security-Policy`.
+- `/docs` has its own, which also allows one exact version of Scalar from jsDelivr, and Google Fonts. Change it there when that version changes.
+- **Adding an outside service** means adding it here too.
+- **It doesn't help** if the app's own code is bad, for example from a hacked package.
 
 ## Encryption at rest
 

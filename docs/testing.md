@@ -12,7 +12,7 @@ cd frontend && pnpm exec playwright install chromium && pnpm run test:e2e
 | --- | --- | --- |
 | Backend | 193 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
 | Frontend | 94 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
-| End to end | 6 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the Vite app |
+| End to end | 8 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the production build of the app |
 
 GitHub Actions runs all three suites, ESLint and the production build on every push to `main` and on pull requests (`.github/workflows/ci.yml`).
 
@@ -68,6 +68,10 @@ The others check that:
 - the demo account's seeded chats, encrypted by the seed script rather than a browser, open and take new messages
 - a chat with someone who has no key can't be written in until they have one
 - a wrong password shows an error
+- a script or request the [Content-Security-Policy](how-it-works.md#content-security-policy) doesn't allow is blocked
+- the API reference page loads
+
+All of them run against the production build with that policy enforced, and fail if the app itself trips it.
 
 ## Cache benchmark
 
