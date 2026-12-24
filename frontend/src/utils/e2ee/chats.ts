@@ -3,8 +3,10 @@ import { currentIdentity } from "./identity";
 import { decryptText, encryptText, newChatKey, openChatKey, sealChatKey, type SealedKey } from "./crypto";
 import type { ApiError, E2eeFields, MediaSecret, Message, QuotedMessage } from "../../types";
 
-// Encrypting and decrypting chat messages. A chat goes end to end once
-// every member has a key; from then on the server refuses plain text in it.
+// Encrypting and decrypting chat messages. Every message is end-to-end
+// encrypted: this file never returns plain text to send, whatever the server
+// says, and the server refuses it too. That needs a key from every member, so
+// nothing can be sent in a chat while someone in it has none.
 // The browser that finds the chat's newest key out of date (no key yet,
 // or members or their keys changed) makes a new one and sends it along
 // with its message.
@@ -14,6 +16,7 @@ filter.loadDictionary("en");
 // GET /api/keys/chats/:id
 interface ChatKeyInfo {
     conversationId: string | null;
+    // Every member has a key
     ready: boolean;
     epoch: number | null;
     // The newest key still has one copy per current member
@@ -31,7 +34,7 @@ export interface NewChatKey {
 // The text fields of a send or edit request
 export interface SealedFields {
     message: string;
-    e2ee?: E2eeFields;
+    e2ee: E2eeFields;
     newKey?: NewChatKey;
 }
 
@@ -41,10 +44,10 @@ export class LockedError extends Error {
     }
 }
 
-// An encrypted attachment can't go to a chat that isn't end to end
-export class NotEncryptedError extends Error {
+// There's no key to encrypt with for someone in the chat
+export class MissingKeyError extends Error {
     constructor() {
-        super("This chat is no longer encrypted. Attach the file again.");
+        super("Not sent: someone in this chat hasn't set up encryption yet.");
     }
 }
 
@@ -64,19 +67,28 @@ const chatInfo = (id: string, fresh = false) => {
     if (!info) {
         info = fetchInfo(id);
         infoCache.set(id, info);
-        info.catch(() => infoCache.delete(id));
+        const drop = () => infoCache.get(id) === info && infoCache.delete(id);
+        // Someone who had no key may have one by the next look
+        info.then((loaded) => !loaded.ready && drop(), drop);
     }
     return info;
 };
 
-// Whether new messages to this chat are end-to-end encrypted
-export const isEndToEnd = async (id: string) => (await chatInfo(id)).ready;
+// Who has a key, for comparing safety numbers, and who doesn't yet
+export const chatKeyHolders = async (id: string) => {
+    const { members } = await chatInfo(id);
+    return {
+        holders: members.flatMap(({ _id, publicKey }) => (publicKey ? [{ _id, publicKey }] : [])),
+        missing: members.filter((member) => !member.publicKey).map((member) => member._id),
+    };
+};
 
-// The members of a chat that have a key, for comparing safety numbers
-export const chatKeyHolders = async (id: string) =>
-    (await chatInfo(id)).members.flatMap((member) =>
-        member.publicKey ? [{ _id: member._id, publicKey: member.publicKey }] : [],
-    );
+// Throws unless a message to this chat can be encrypted
+export const requireKeys = async (id: string, fresh = false) => {
+    const info = await chatInfo(id, fresh);
+    if (!info.ready) throw new MissingKeyError();
+    return info;
+};
 
 // After a 409 or a membership change, the next send asks again
 export const forgetChatInfo = (id?: string) => {
@@ -119,21 +131,16 @@ const sealText = async (key: CryptoKey, epoch: number, text: string, media?: Med
     return { message: ciphertext, e2ee };
 };
 
-// Prepares the text of a message for a chat. Plain until the chat is end
-// to end; after that it's filtered for profanity here (the server can't)
-// and encrypted, with a new chat key when the newest one is out of date.
+// Prepares the text of a message for a chat: filtered for profanity here
+// (the server can't) and encrypted, with a new chat key when the newest one
+// is out of date.
 // `media` is the key of an attachment that was encrypted before upload.
 export const sealForChat = async (
     id: string,
     text: string,
     { fresh = false, media }: { fresh?: boolean; media?: MediaSecret } = {},
 ): Promise<SealedFields> => {
-    const info = await chatInfo(id, fresh);
-    if (!info.ready) {
-        if (media) throw new NotEncryptedError();
-        return { message: text };
-    }
-
+    const info = await requireKeys(id, fresh);
     const identity = currentIdentity();
     if (!identity) throw new LockedError();
     const clean = text ? filter.clean(text) : "";

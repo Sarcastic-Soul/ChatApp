@@ -16,6 +16,8 @@ import Conversation from "../models/conversation.model.ts";
 import User from "../models/user.model.ts";
 import Message from "../models/message.model.ts";
 import { encryptText } from "../utils/encryption.ts";
+import { everyoneHasKeys, noKey } from "../utils/chatKeys.ts";
+import { refuseKeys } from "../utils/outgoing.ts";
 import { includesId } from "../utils/ids.ts";
 import { nextSeq, recordMessage } from "../utils/sequence.ts";
 import { io, addUserToRoom, removeUserFromRoom } from "../socket/socket.ts";
@@ -94,6 +96,7 @@ export const createGroup = async (req: ValidatedRequest<typeof createGroupSchema
                     error: `Cannot include private user ${userToInclude.username} in a new group.`,
                 });
             }
+            if (!everyoneHasKeys([userToInclude])) return refuseKeys(res, noKey([userToInclude]));
         }
 
         const allParticipants = [
@@ -232,6 +235,9 @@ export const addParticipant = async (req: ValidatedRequest<typeof addParticipant
                 .status(403)
                 .json({ error: "Cannot add a private user to the group." });
         }
+
+        // One member with no key would stop everyone from sending
+        if (!everyoneHasKeys([userToAdd])) return refuseKeys(res, noKey([userToAdd]));
 
         group.participants.push(new Types.ObjectId(userIdToAdd));
         await group.save();

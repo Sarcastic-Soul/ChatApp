@@ -577,7 +577,7 @@
           "Messages"
         ],
         "summary": "Send a message",
-        "description": "`id` is a chat id, or a user id to start a chat. A repeat `clientId` returns the saved message instead of making a second one. Encrypted messages carry `e2ee`, plus `newKey` when they start a new chat key. Once every member of a chat has a key, plain text is refused with `409` and `code: \"keys_changed\"`.",
+        "description": "`id` is a chat id, or a user id to start a chat. A repeat `clientId` returns the saved message instead of making a second one. Encrypted messages carry `e2ee`, plus `newKey` when they start a new chat key. Plain text is refused, except for call logs: `409` with `code: \"keys_changed\"`, or `403` with `code: \"no_key\"` when a member hasn't set up encryption yet.",
         "parameters": [
           {
             "name": "id",

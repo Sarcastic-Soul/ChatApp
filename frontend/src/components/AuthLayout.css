@@ -150,3 +150,60 @@
     outline-offset: 2px;
     border-radius: 2px;
 }
+
+/* A new passphrase and its download buttons */
+.passphrase {
+    display: grid;
+    grid-template-columns: 132px 1fr;
+    align-items: center;
+    gap: 20px;
+    padding: 16px;
+    background: var(--surface-sunk);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+/* Light in both themes, or phone cameras struggle to read it */
+.passphrase-qr {
+    display: block;
+    width: 132px;
+    height: 132px;
+    background: #fbf9f4;
+    border-radius: 6px;
+    fill: #1f1d19;
+}
+
+.passphrase-text {
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    user-select: all;
+}
+
+.passphrase-actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.passphrase-actions button {
+    min-height: 44px;
+    padding-inline: 8px;
+}
+
+.passphrase-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 20px;
+    margin: 8px 0 0;
+    font-size: 14px;
+    color: var(--accent-text);
+}
+
+.passphrase-status.failed {
+    color: var(--mantine-color-error);
+}

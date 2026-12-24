@@ -12,7 +12,7 @@ const useEditMessage = () => {
     const editMessage = async (original: Message, newText: string) => {
         setLoading(true);
         try {
-            // Encrypted like a new message when the chat is end to end
+            // Encrypted like a new message, even if the original was not
             const res = await sendSealed(original.receiverId, newText, (fields) =>
                 fetch(`/api/messages/edit/${original._id}`, {
                     method: "PUT",

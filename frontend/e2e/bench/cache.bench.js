@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { makeChatKey, makeUserKey } from "../../../backend/demo/keys.ts";
 
 // Measures how long it takes from clicking a chat until its newest message
 // is on screen, with an empty IndexedDB cache (cold) and a filled one (warm).
@@ -7,6 +8,7 @@ import { expect, test } from "@playwright/test";
 
 const RUNS = Number(process.env.RUNS) || 10;
 const MESSAGES = 50;
+const PASSPHRASE = "benchmark passphrase";
 
 // Chrome DevTools network presets
 const NETWORKS = {
@@ -37,20 +39,39 @@ test("IndexedDB cache: time to show a chat", async ({ browser }) => {
         api.post("/api/auth/signup", {
             data: { fullName: name, username: `${name.toLowerCase()}_${stamp}`, password: "password123", confirmPassword: "password123" },
         });
-    const bob = await (await signup("Bob")).json();
-    const alice = await (await signup("Alice")).json();
-    expect(alice._id).toBeTruthy();
+    // Each person's key goes up right after they sign up, as in the app
+    const withKey = async (name) => {
+        const user = await (await signup(name)).json();
+        expect(user._id).toBeTruthy();
+        const { publicKey, keyBackup } = await makeUserKey(PASSPHRASE);
+        const res = await api.put("/api/keys/me", { data: { publicKey, backup: keyBackup } });
+        expect(res.status()).toBe(200);
+        return { ...user, publicKey };
+    };
+    const bob = await withKey("Bob");
+    const alice = await withKey("Alice");
+    const chatKey = await makeChatKey(
+        [alice, bob].map(({ _id, publicKey }) => ({ id: _id, publicKey, keyVersion: 1 })),
+    );
 
     let chatId;
     for (let i = 1; i <= MESSAGES; i++) {
+        const { ciphertext, iv } = await chatKey.seal(
+            `Benchmark message ${i} — ${"lorem ipsum dolor sit amet ".repeat(4)}`,
+        );
         const res = await api.post(`/api/messages/send/${chatId ?? bob._id}`, {
-            data: { message: `Benchmark message ${i} — ${"lorem ipsum dolor sit amet ".repeat(4)}` },
+            data: {
+                message: ciphertext,
+                e2ee: { epoch: 1, iv },
+                ...(i === 1 && { newKey: { epoch: 1, envelopes: chatKey.envelopes } }),
+            },
         });
         expect(res.status()).toBe(201);
         chatId ??= (await res.json()).newConversation._id;
     }
     const lastMessage = `Benchmark message ${MESSAGES} —`;
-    const lastText = page.getByText(lastMessage);
+    // The chat list previews the same message, so look only in the open chat
+    const lastText = page.getByRole("main").getByText(lastMessage);
 
     const cdp = await context.newCDPSession(page);
     await cdp.send("Network.enable");
@@ -98,13 +119,11 @@ test("IndexedDB cache: time to show a chat", async ({ browser }) => {
     // The app keeps the logged-in user in localStorage next to the cookie
     await page.goto("/login");
     await page.evaluate((user) => localStorage.setItem("chat-user", JSON.stringify(user)), alice);
-    // Alice turns on encryption once; her key stays in its own IndexedDB
-    // database, which the cold runs leave alone. Bob never does, so the
-    // chat stays plain text and the numbers compare with older runs.
+    // Alice unlocks her key once; it stays in its own IndexedDB database,
+    // which the cold runs leave alone. Both kinds of run decrypt the chat.
     await page.goto("/");
-    await page.getByRole("textbox", { name: "Passphrase", exact: true }).fill("benchmark passphrase");
-    await page.getByRole("textbox", { name: "Confirm passphrase" }).fill("benchmark passphrase");
-    await page.getByRole("button", { name: "Turn on encryption" }).click();
+    await page.getByRole("textbox", { name: "Passphrase", exact: true }).fill(PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock" }).click();
     await page.getByRole("navigation", { name: "Chats" }).waitFor();
     const results = {};
 

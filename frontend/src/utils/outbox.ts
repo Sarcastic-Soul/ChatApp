@@ -1,7 +1,7 @@
 import { notifications } from "@mantine/notifications";
 import useConversation from "../zustand/useConversation";
 import { getOutbox, removeFromOutbox, type OutboxEntry } from "./messageCacheDB";
-import { NotEncryptedError, openMessage, sendSealed } from "./e2ee/chats";
+import { MissingKeyError, openMessage, sendSealed } from "./e2ee/chats";
 import type { ApiError, Conversation, MediaSecret, Message, PublicUser } from "../types";
 
 // Every message is saved to the outbox in IndexedDB before it is sent and
@@ -92,7 +92,7 @@ const deliver = async (entry: OutboxEntry, authUserId: string): Promise<Outcome>
             mediaSecret as MediaSecret | undefined,
         );
     } catch (error) {
-        if (error instanceof NotEncryptedError) {
+        if (error instanceof MissingKeyError) {
             await removeFromOutbox(entry.clientId);
             useConversation.getState().dropMessage(entry.clientId);
             notifications.show({ message: error.message, color: "red" });

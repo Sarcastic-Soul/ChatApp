@@ -7,11 +7,10 @@ import { useSocketContext } from "../context/useSocketContext";
 import { errorMessage } from "../utils/errorMessage";
 import { senderIdOf, senderProfileOf } from "../utils/sender";
 import { attachFile } from "../utils/e2ee/media";
-import { isEndToEnd } from "../utils/e2ee/chats";
 import type { ApiError } from "../types";
 
 // Magic reply sends recent messages to the server and Groq as plain text.
-// In an end-to-end chat that needs a yes from the user first, once.
+// Chats are end-to-end encrypted, so that needs a yes from the user, once.
 const CONSENT_KEY = "magic-reply-e2ee-ok";
 
 // The media host takes files up to 10MB
@@ -59,7 +58,7 @@ const useMessageInput = () => {
 
     const handleMagicReply = async () => {
         if (isGenerating || !selectedConversation) return;
-        if (!hasConsent() && (await isEndToEnd(selectedConversation._id).catch(() => true))) {
+        if (!hasConsent()) {
             setAskingConsent(true);
             return;
         }
@@ -242,7 +241,7 @@ const useMessageInput = () => {
         if (file && selectedConversation) {
             setIsUploading(true);
             try {
-                // Encrypted in the browser first when the chat is end to end
+                // Encrypted in the browser before it is uploaded
                 media = await attachFile(
                     selectedConversation._id,
                     file,

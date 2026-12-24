@@ -39,6 +39,8 @@ export default defineConfig({
                 CLOUDINARY_CLOUD_NAME: "e2e-cloud",
                 CLOUDINARY_API_KEY: "123",
                 CLOUDINARY_API_SECRET: "e2e-cloudinary-secret",
+                // The demo test logs in as alice
+                ...(!process.env.BENCH && { SEED_DEMO: "1" }),
                 CLIENT_ORIGINS: `http://${HOST}:${APP_PORT}`,
             },
         },

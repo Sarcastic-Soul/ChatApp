@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import Message from "../models/message.model.ts";
-import { createUser } from "./helpers.ts";
+import { createUser, saveOldPlainMessage, sendSealed as send } from "./helpers.ts";
 
 let alice, bob, chatId;
 
-const send = (sender, id, body) => sender.agent.post(`/api/messages/send/${id}`).send(body);
 const setTimer = (person, id, seconds) => person.agent.put(`/api/messages/timer/${id}`).send({ seconds });
 const chatOf = async (person) =>
     (await person.agent.get("/api/users/conversations")).body.find((c) => c._id === chatId);
@@ -48,8 +47,10 @@ describe("disappearing messages", () => {
 
     test("an expired message is gone from the chat, search and the chat list", async () => {
         await setTimer(alice, chatId, 3600);
-        const sent = await send(alice, chatId, { message: "pineapple secret" });
-        await Message.updateOne({ _id: sent.body.newMessage._id }, { expiresAt: new Date(Date.now() - 1000) });
+        // From before encryption was always on, so the server can search it
+        const id = await saveOldPlainMessage(alice, chatId, "pineapple secret");
+        expect((await bob.agent.get("/api/messages/search?q=pineapple")).body).toHaveLength(1);
+        await Message.updateOne({ _id: id }, { expiresAt: new Date(Date.now() - 1000) });
 
         const messages = await bob.agent.get(`/api/messages/${chatId}`);
         expect(messages.body.map((m) => m.message)).not.toContain("pineapple secret");

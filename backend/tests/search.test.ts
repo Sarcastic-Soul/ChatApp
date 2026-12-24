@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import Message from "../models/message.model.ts";
 import { matchesQuery, queryTokensFor, searchTokensFor, words } from "../utils/searchIndex.ts";
-import { api, createUser } from "./helpers.ts";
+import { api, createUser, editSealed, saveOldPlainMessage, sendSealed } from "./helpers.ts";
 
 describe("search index", () => {
     test("splits text into lowercase words without accents", () => {
@@ -28,29 +28,35 @@ describe("search index", () => {
     });
 });
 
+// The server can only search what it can read: call logs, and messages from
+// before every chat was end-to-end encrypted
 describe("GET /api/messages/search", () => {
-    let alice, bob, carol, bobUser, carolUser, chatWithBob;
+    let alice, bob, carol, chatWithBob;
 
     beforeAll(async () => {
-        ({ agent: alice } = await createUser({ fullName: "Alice" }));
-        ({ agent: bob, user: bobUser } = await createUser({ fullName: "Bob" }));
-        ({ agent: carol, user: carolUser } = await createUser({ fullName: "Carol" }));
+        [alice, bob, carol] = await Promise.all([
+            createUser({ fullName: "Alice" }),
+            createUser({ fullName: "Bob" }),
+            createUser({ fullName: "Carol" }),
+        ]);
+        const chatWith = async (person) =>
+            (await sendSealed(alice, person.user._id, { message: "Friday, but encrypted" })).body.newConversation._id;
 
-        const first = await alice.post(`/api/messages/send/${bobUser._id}`).send({ message: "Dinner at the Italian place on Friday?" });
-        chatWithBob = first.body.newConversation._id;
-        await bob.post(`/api/messages/send/${chatWithBob}`).send({ message: "Friday works. I'll book a table" });
-        await alice.post(`/api/messages/send/${chatWithBob}`).send({ message: "Great, see you then" });
+        chatWithBob = await chatWith(bob);
+        await saveOldPlainMessage(alice, chatWithBob, "Dinner at the Italian place on Friday?");
+        await saveOldPlainMessage(bob, chatWithBob, "Friday works. I'll book a table");
+        await saveOldPlainMessage(alice, chatWithBob, "Great, see you then");
         // A chat Bob is not in
-        await alice.post(`/api/messages/send/${carolUser._id}`).send({ message: "Friday is Bob's birthday, keep it quiet" });
+        await saveOldPlainMessage(alice, await chatWith(carol), "Friday is Bob's birthday, keep it quiet");
     });
 
     test("needs a login and a query", async () => {
         expect((await api().get("/api/messages/search?q=friday")).status).toBe(401);
-        expect((await bob.get("/api/messages/search")).status).toBe(400);
+        expect((await bob.agent.get("/api/messages/search")).status).toBe(400);
     });
 
     test("finds messages by word prefix, newest first, only in your chats", async () => {
-        const res = await bob.get("/api/messages/search?q=frid");
+        const res = await bob.agent.get("/api/messages/search?q=frid");
         expect(res.status).toBe(200);
         expect(res.body.map((m) => m.message)).toEqual([
             "Friday works. I'll book a table",
@@ -61,43 +67,53 @@ describe("GET /api/messages/search", () => {
     });
 
     test("needs every word to match", async () => {
-        const res = await bob.get("/api/messages/search?q=friday table");
+        const res = await bob.agent.get("/api/messages/search?q=friday table");
         expect(res.body.map((m) => m.message)).toEqual(["Friday works. I'll book a table"]);
     });
 
     test("other people's chats stay private", async () => {
-        const res = await carol.get("/api/messages/search?q=birthday");
+        const res = await carol.agent.get("/api/messages/search?q=birthday");
         expect(res.body).toHaveLength(1);
-        expect((await bob.get("/api/messages/search?q=birthday")).body).toEqual([]);
+        expect((await bob.agent.get("/api/messages/search?q=birthday")).body).toEqual([]);
     });
 
     test("ignores queries with no word of two letters or more", async () => {
-        const res = await bob.get("/api/messages/search?q=a");
+        const res = await bob.agent.get("/api/messages/search?q=a");
         expect(res.status).toBe(200);
         expect(res.body).toEqual([]);
     });
 
-    test("stores hashes, never sends them, and keeps them in step with edits and deletes", async () => {
-        const sent = await alice.post(`/api/messages/send/${chatWithBob}`).send({ message: "Pizza or pasta" });
+    test("call logs get hashes, which are never sent", async () => {
+        const sent = await alice.agent
+            .post(`/api/messages/send/${chatWithBob}`)
+            .send({ message: "Missed voice call", isCall: true });
         expect(sent.body.newMessage.searchTokens).toBeUndefined();
-        const id = sent.body.newMessage._id;
-
-        const stored = await Message.findById(id).select("+searchTokens");
+        const stored = await Message.findById(sent.body.newMessage._id).select("+searchTokens");
         expect(stored.searchTokens.length).toBeGreaterThan(0);
+        expect((await bob.agent.get("/api/messages/search?q=missed")).body).toHaveLength(1);
+    });
 
-        const edited = await alice.put(`/api/messages/edit/${id}`).send({ message: "Sushi instead" });
+    test("editing an old message encrypts it and takes it out of the search", async () => {
+        const id = await saveOldPlainMessage(alice, chatWithBob, "Pizza or pasta");
+        expect((await bob.agent.get("/api/messages/search?q=pizza")).body).toHaveLength(1);
+
+        const edited = await editSealed(alice, chatWithBob, id, "Sushi instead");
         expect(edited.status).toBe(200);
         expect(edited.body.searchTokens).toBeUndefined();
-        expect((await bob.get("/api/messages/search?q=pizza")).body).toEqual([]);
-        expect((await bob.get("/api/messages/search?q=sushi")).body.map((m) => m._id)).toEqual([id]);
+        expect(edited.body.e2ee).toBeTruthy();
+        expect((await bob.agent.get("/api/messages/search?q=pizza")).body).toEqual([]);
+        expect((await Message.findById(id).select("+searchTokens")).searchTokens).toBeUndefined();
+    });
 
-        await alice.delete(`/api/messages/delete/${id}`);
-        expect((await bob.get("/api/messages/search?q=sushi")).body).toEqual([]);
+    test("deleting a message takes it out of the search", async () => {
+        const id = await saveOldPlainMessage(alice, chatWithBob, "Ramen tonight");
+        await alice.agent.delete(`/api/messages/delete/${id}`);
+        expect((await bob.agent.get("/api/messages/search?q=ramen")).body).toEqual([]);
         expect((await Message.findById(id).select("+searchTokens")).searchTokens).toBeUndefined();
     });
 
     test("chat history does not include the tokens", async () => {
-        const res = await bob.get(`/api/messages/${chatWithBob}`);
+        const res = await bob.agent.get(`/api/messages/${chatWithBob}`);
         expect(res.status).toBe(200);
         expect(res.body.every((m) => m.searchTokens === undefined)).toBe(true);
     });
@@ -107,9 +123,10 @@ describe("backfillSearchIndex", () => {
     test("indexes old messages once and leaves deleted ones alone", async () => {
         const { backfillSearchIndex } = await import("../utils/backfillSearchIndex.ts");
         const { encryptText } = await import("../utils/encryption.ts");
-        const { agent, user } = await createUser();
+        const me = await createUser();
+        const { agent, user } = me;
         const { user: other } = await createUser();
-        const sent = await agent.post(`/api/messages/send/${other._id}`).send({ message: "placeholder" });
+        const sent = await sendSealed(me, other._id, { message: "placeholder" });
         const { Types } = await import("mongoose");
         const receiverId = new Types.ObjectId(sent.body.newConversation._id);
         const senderId = new Types.ObjectId(user._id);

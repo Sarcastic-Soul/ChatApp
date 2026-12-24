@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuthContext } from "../context/useAuthContext";
-import { chatKeyHolders, isEndToEnd } from "../utils/e2ee/chats";
+import { chatKeyHolders } from "../utils/e2ee/chats";
 import { checkPeers, type KeyHolder, type PeerTrust } from "../utils/e2ee/trust";
 
 interface ChatTrust {
     chatId: string;
-    endToEnd: boolean;
+    // Members with no key yet. Nothing can be sent until they have one.
+    missing: string[];
     // This user's own key, as the server lists it for the chat
     me: KeyHolder | null;
     // Everyone else in the chat, with what this browser remembers of their key
     peers: PeerTrust[];
 }
 
-// Whether the open chat is end-to-end encrypted, and whether its members'
+// Whether everyone in the open chat has an encryption key, and whether the
 // keys are the ones this browser has seen before
 const useChatTrust = (chatId?: string) => {
     const { authUser } = useAuthContext();
@@ -21,13 +22,12 @@ const useChatTrust = (chatId?: string) => {
 
     const load = useCallback(async () => {
         if (!chatId || !myId) return null;
-        const endToEnd = await isEndToEnd(chatId);
-        const holders = endToEnd ? await chatKeyHolders(chatId) : [];
+        const { holders, missing } = await chatKeyHolders(chatId);
         const peers = await checkPeers(
             myId,
             holders.filter((holder) => holder._id !== myId),
         );
-        return { chatId, endToEnd, me: holders.find((holder) => holder._id === myId) ?? null, peers };
+        return { chatId, missing, me: holders.find((holder) => holder._id === myId) ?? null, peers };
     }, [chatId, myId]);
 
     useEffect(() => {
@@ -49,7 +49,9 @@ const useChatTrust = (chatId?: string) => {
     // Answers for a chat that is no longer open are ignored
     const current = trust?.chatId === chatId ? trust : null;
     return {
-        endToEnd: current?.endToEnd ?? false,
+        // False while the keys are still loading, or offline
+        endToEnd: current !== null && current.missing.length === 0,
+        missing: current?.missing ?? [],
         me: current?.me ?? null,
         peers: current?.peers ?? [],
         reload,

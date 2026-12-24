@@ -1,33 +1,12 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import webPush from "web-push";
+import Conversation from "../models/conversation.model.ts";
 import Message from "../models/message.model.ts";
-import { createUser } from "./helpers.ts";
+import { b64, backup, chatKeys, createUser, newKeyFor, saveOldPlainMessage, setUpKey } from "./helpers.ts";
 
 vi.mock("web-push", () => ({
     default: { setVapidDetails: vi.fn(), sendNotification: vi.fn() },
 }));
-
-// The server never checks the cryptography, only the shape and which
-// keys are current, so made-up base64 values stand in for real keys
-const b64 = (seed: string, length = 88) => Buffer.from(seed.repeat(length)).toString("base64").slice(0, length);
-const backup = { salt: b64("salt", 24), iv: b64("iv", 16), data: b64("data", 200), iterations: 600_000 };
-
-const setUpKey = (person, { reset = false, seed = person.user.username } = {}) =>
-    person.agent.put("/api/keys/me").send({ publicKey: b64(seed), backup, reset });
-
-const chatKeys = (person, id) => person.agent.get(`/api/keys/chats/${id}`);
-
-// What a browser sends after making a new chat key: one copy per member
-const newKeyFor = (info, epoch = (info.epoch ?? 0) + 1) => ({
-    epoch,
-    envelopes: info.members.map((m) => ({
-        userId: m._id,
-        keyVersion: m.keyVersion,
-        ephemeralKey: b64(`eph${m._id}`),
-        iv: b64("iv", 16),
-        wrappedKey: b64(`wrapped${m._id}`, 64),
-    })),
-});
 
 const ciphertext = b64("ciphertext", 64);
 const sealed = (epoch, extra = {}) => ({ message: ciphertext, e2ee: { epoch, iv: b64("iv", 16) }, ...extra });
@@ -42,7 +21,7 @@ afterEach(() => {
 describe("a user's own key", () => {
     let alice;
     beforeAll(async () => {
-        alice = await createUser();
+        alice = await createUser({ withKey: false });
     });
 
     test("starts empty", async () => {
@@ -80,10 +59,75 @@ describe("a user's own key", () => {
 
     test("the backup is never shown to other people", async () => {
         const bob = await createUser();
-        await setUpKey(bob);
         const res = await chatKeys(bob, alice.user._id);
         expect(res.status).toBe(200);
         expect(JSON.stringify(res.body)).not.toContain(backup.data);
+    });
+});
+
+describe("someone with no key yet", () => {
+    let alice, bob, newcomer;
+
+    beforeAll(async () => {
+        [alice, bob, newcomer] = await Promise.all([
+            createUser(),
+            createUser(),
+            createUser({ fullName: "New Comer", withKey: false }),
+        ]);
+    });
+
+    const refused = (res) => {
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual({ code: "no_key", error: "New Comer hasn't set up encryption yet." });
+    };
+
+    test("can't be messaged, encrypted or not, and no empty chat is left behind", async () => {
+        const info = await chatKeys(alice, newcomer.user._id);
+        expect(info.body).toMatchObject({ conversationId: null, ready: false, epoch: null, current: false });
+
+        refused(await send(alice, newcomer.user._id, { message: "plain" }));
+        refused(await send(alice, newcomer.user._id, sealed(1)));
+        expect(await Conversation.countDocuments({ participants: newcomer.user._id })).toBe(0);
+    });
+
+    test("can't send either", async () => {
+        refused(await send(newcomer, alice.user._id, { message: "hello?" }));
+    });
+
+    test("isn't offered in the lists of people to chat with", async () => {
+        for (const path of ["/api/users", "/api/users/new"]) {
+            const ids = (await alice.agent.get(path)).body.map((u) => u._id);
+            expect(ids).toContain(bob.user._id);
+            expect(ids).not.toContain(newcomer.user._id);
+        }
+    });
+
+    test("can't be put in a group", async () => {
+        const create = (participants) => alice.agent.post("/api/groups/create").send({ name: "Club", participants });
+        refused(await create([bob.user._id, newcomer.user._id]));
+
+        const group = await create([bob.user._id]);
+        expect(group.status).toBe(201);
+        refused(
+            await alice.agent
+                .put(`/api/groups/${group.body._id}/participants/add`)
+                .send({ userIdToAdd: newcomer.user._id }),
+        );
+    });
+
+    test("blocks an older chat until their key is there", async () => {
+        const chat = await Conversation.create({ participants: [alice.user._id, newcomer.user._id] });
+        await saveOldPlainMessage(alice, chat._id, "plain from before");
+
+        refused(await send(alice, chat._id, { message: "more plain" }));
+        const history = await newcomer.agent.get(`/api/messages/${chat._id}`);
+        expect(history.body.map((m) => m.message)).toEqual(["plain from before"]);
+
+        await setUpKey(newcomer);
+        const info = (await chatKeys(alice, chat._id)).body;
+        expect(info).toMatchObject({ ready: true, epoch: null });
+        const res = await send(alice, chat._id, sealed(1, { newKey: newKeyFor(info) }));
+        expect(res.status).toBe(201);
     });
 });
 
@@ -92,25 +136,12 @@ describe("one-on-one chats", () => {
 
     beforeAll(async () => {
         [alice, bob] = await Promise.all([createUser(), createUser()]);
+        const chat = await Conversation.create({ participants: [alice.user._id, bob.user._id] });
+        chatId = chat._id.toString();
+        await saveOldPlainMessage(alice, chatId, "plain from before");
     });
 
-    test("stay on server encryption until both people have a key", async () => {
-        await setUpKey(alice);
-        const info = await chatKeys(alice, bob.user._id);
-        expect(info.body).toMatchObject({ conversationId: null, ready: false, epoch: null, current: false });
-
-        const res = await send(alice, bob.user._id, { message: "plain for now" });
-        expect(res.status).toBe(201);
-        chatId = res.body.newConversation._id;
-        expect(res.body.newMessage.e2ee).toBeUndefined();
-
-        // Bob has no key yet, so there's nothing to encrypt for him
-        const early = await send(alice, chatId, sealed(1));
-        expect(early.status).toBe(409);
-    });
-
-    test("plain text is refused once both have keys", async () => {
-        await setUpKey(bob);
+    test("plain text is always refused", async () => {
         const info = await chatKeys(alice, chatId);
         expect(info.body).toMatchObject({ ready: true, epoch: null, current: false });
         expect(info.body.members).toHaveLength(2);
@@ -163,7 +194,7 @@ describe("one-on-one chats", () => {
         expect(encrypted.length).toBeGreaterThanOrEqual(3);
         for (const m of encrypted) expect(m.message).toBe(ciphertext);
         // Older server-encrypted messages are still decrypted as before
-        expect(history.body.some((m) => m.message === "plain for now")).toBe(true);
+        expect(history.body.some((m) => m.message === "plain from before")).toBe(true);
     });
 
     test("profanity filtering is left to the browser", async () => {
@@ -284,7 +315,6 @@ describe("group chats", () => {
 
     beforeAll(async () => {
         [owner, member, other] = await Promise.all([createUser(), createUser(), createUser()]);
-        await Promise.all([setUpKey(owner), setUpKey(member), setUpKey(other)]);
         const res = await owner.agent
             .post("/api/groups/create")
             .send({ name: "Secret club", participants: [member.user._id, other.user._id] });

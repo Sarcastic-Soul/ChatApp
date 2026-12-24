@@ -93,7 +93,7 @@ const StartChatModal = ({ onClose }: { onClose: () => void }) => {
                     ))
                 ) : (
                     <Text ta="center" c="dimmed" py="md">
-                        Nobody new to chat with. Everyone already has a chat with you.
+                        Nobody new to chat with. People show up here once they finish signing up.
                     </Text>
                 )}
             </ScrollArea>

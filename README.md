@@ -67,8 +67,8 @@ Good to know:
 
 - **The demo account is shared**, so its passphrase is public.
 - **Alice's chats show every feature**: photos, a video, an audio clip, replies, reactions, edited, deleted and forwarded messages, call logs and two groups.
-- **Demo chats are not end-to-end encrypted.** The seeded people have never logged in and have no keys, so those chats are encrypted on the server only.
-- **To see end-to-end encryption**, sign up two accounts of your own.
+- **Demo chats are end-to-end encrypted too.** The seed script makes a key for everyone. Only the sample photos, video and audio are public stock files.
+- **To see how sign-up works**, make two accounts of your own. Each gets its own passphrase to save.
 
 ## Features
 
@@ -100,16 +100,16 @@ Good to know:
 
 - Drafts your next message from the last few messages of the chat
 - Pick a tone (Auto, Professional, Casual or Funny), then edit the draft before sending
-- In an end-to-end encrypted chat it asks first, since the recent messages leave the browser as plain text
+- It asks first, since the recent messages leave the browser as plain text
 
 ### Privacy and safety
 
-- **End-to-end encryption** for one-on-one chats and groups (ECDH P-256 and AES-GCM in the Web Crypto API), with a lock in the chat header when it's on
-- **Encrypted attachments:** in those chats photos, videos and voice notes are encrypted before upload, each with its own key, so the media host can't open them
+- **End-to-end encryption, always on**, for one-on-one chats and groups (ECDH P-256 and AES-GCM in the Web Crypto API). Neither the browser nor the server lets a message through without it.
+- **Encrypted attachments:** photos, videos and voice notes are encrypted before upload, each with its own key, so the media host can't open them
 - **Safety numbers:** compare a number with the other person to check nobody swapped their key, and get a warning in the chat if a key changes later
-- **Passphrase backup** of your key, so a new browser can read your history; the server never sees the passphrase
-- **AES-256 encryption at rest** for everything else: chats where someone has no key yet, call logs and group notices
-- **Profanity is masked** (`****`) before a message is sent, in the browser for encrypted chats
+- **Passphrase backup** of your key, so a new browser can read your history. The app makes the passphrase and lets you keep it as a text file or a QR code; the server never sees it.
+- **AES-256 encryption at rest** for the little the server writes or reads itself: call logs, group notices and messages from before encryption was always on
+- **Profanity is masked** (`****`) in the browser, before a message is encrypted and sent
 - **Private profiles** don't show up in user lists, and can't be messaged by new people or added to groups
 
 ### Interface
@@ -135,7 +135,7 @@ Good to know:
 | [Several servers](docs/how-it-works.md#several-servers) | Redis joins the Socket.IO servers together |
 | [End-to-end encryption](docs/how-it-works.md#end-to-end-encryption) | Keys made in the browser; the server only sees ciphertext |
 | [Encryption at rest](docs/how-it-works.md#encryption-at-rest) | AES-256-CBC for text the server can read |
-| [Search](docs/how-it-works.md#search) | Keyed hashes of words, so encrypted text can still be found |
+| [Search](docs/how-it-works.md#search) | In the browser for messages, on the server for call logs and old plain messages |
 | [Input checks](docs/how-it-works.md#input-checks) | zod schemas on every route and socket event |
 | [Calls](docs/how-it-works.md#calls) | WebRTC between browsers, with STUN and TURN |
 | [Notifications](docs/how-it-works.md#notifications) | Web Push with VAPID keys and a service worker |
@@ -158,9 +158,9 @@ The full write-up, with the delivery, scaling and encryption details, is in [doc
 
 | Suite | Size | Runs on |
 | --- | --- | --- |
-| Backend | 184 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
-| Frontend | 65 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
-| End to end | One full two-browser run | Playwright, the real backend on an in-memory MongoDB, and the Vite app |
+| Backend | 193 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
+| Frontend | 94 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
+| End to end | 6 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the Vite app |
 
 GitHub Actions runs all three suites, ESLint and the production build on every push. What each suite checks is in [docs/testing.md](docs/testing.md).
 

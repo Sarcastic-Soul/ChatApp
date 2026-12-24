@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { api, createUser } from "./helpers.ts";
+import { api, cipher, createUser, sendSealed } from "./helpers.ts";
 
 let alice, bob, hidden;
 
@@ -21,7 +21,7 @@ describe("user lists", () => {
 
     test("new chat leaves out people I already talk to", async () => {
         const carol = await createUser();
-        await carol.agent.post(`/api/messages/send/${bob.user._id}`).send({ message: "hi" });
+        await sendSealed(carol, bob.user._id, { message: "hi" });
 
         const res = await carol.agent.get("/api/users/new");
         const ids = res.body.map((u) => u._id);
@@ -31,7 +31,7 @@ describe("user lists", () => {
 
     test("conversations show the other person in 1-on-1 chats", async () => {
         const dave = await createUser({ fullName: "Dave Kim" });
-        await dave.agent.post(`/api/messages/send/${alice.user._id}`).send({ message: "hi" });
+        await sendSealed(dave, alice.user._id, { message: "hi" });
 
         const res = await alice.agent.get("/api/users/conversations");
         const chat = res.body.find((c) => c.participantId === dave.user._id);
@@ -40,14 +40,14 @@ describe("user lists", () => {
 
     test("conversations carry the newest message and an unread count", async () => {
         const [erin, finn] = await Promise.all([createUser(), createUser()]);
-        const first = await erin.agent.post(`/api/messages/send/${finn.user._id}`).send({ message: "one" });
+        const first = await sendSealed(erin, finn.user._id, { message: "one" });
         const chatId = first.body.newConversation._id;
-        await erin.agent.post(`/api/messages/send/${chatId}`).send({ message: "two" });
+        await sendSealed(erin, chatId, { message: "two" });
 
         const chatOf = async (person) =>
             (await person.agent.get("/api/users/conversations")).body.find((c) => c._id === chatId);
 
-        expect(await chatOf(finn)).toMatchObject({ unreadCount: 2, lastMessage: { message: "two", seq: 2 } });
+        expect(await chatOf(finn)).toMatchObject({ unreadCount: 2, lastMessage: { message: cipher("two"), seq: 2 } });
         // The sender's own messages are never unread for them
         expect((await chatOf(erin)).unreadCount).toBe(0);
 

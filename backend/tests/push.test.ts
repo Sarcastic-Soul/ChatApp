@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import webPush from "web-push";
 import PushSubscription from "../models/pushSubscription.model.ts";
-import { api, createUser } from "./helpers.ts";
+import { api, createUser, sendSealed } from "./helpers.ts";
 
 vi.mock("web-push", () => ({
     default: { setVapidDetails: vi.fn(), sendNotification: vi.fn() },
@@ -83,18 +83,18 @@ describe("POST /api/push/subscribe and /unsubscribe", () => {
 });
 
 describe("notifications for new messages", () => {
-    let alice, bob, bobUser;
+    let alice, bob;
 
     beforeEach(async () => {
-        ({ agent: alice } = await createUser({ fullName: "Alice Sender" }));
-        ({ agent: bob, user: bobUser } = await createUser());
-        await bob.post("/api/push/subscribe").send(subscription(20));
-        await alice.post("/api/push/subscribe").send(subscription(21));
+        alice = await createUser({ fullName: "Alice Sender" });
+        bob = await createUser();
+        await bob.agent.post("/api/push/subscribe").send(subscription(20));
+        await alice.agent.post("/api/push/subscribe").send(subscription(21));
     });
 
     test("pushes to an offline receiver, not to the sender", async () => {
         enablePush();
-        const res = await alice.post(`/api/messages/send/${bobUser._id}`).send({ message: "Are you around?" });
+        const res = await sendSealed(alice, bob.user._id, { message: "Are you around?" });
         expect(res.status).toBe(201);
 
         await vi.waitFor(() => expect(webPush.sendNotification).toHaveBeenCalledTimes(1));
@@ -103,7 +103,8 @@ describe("notifications for new messages", () => {
         const payload = JSON.parse(body as string);
         expect(payload).toMatchObject({
             title: "Alice Sender",
-            body: "Are you around?",
+            // The server can't read the text
+            body: "New message",
             conversationId: res.body.newConversation._id,
             url: `/?chat=${res.body.newConversation._id}`,
         });
@@ -111,17 +112,17 @@ describe("notifications for new messages", () => {
 
     test("names the group and the sender in group chats", async () => {
         enablePush();
-        const group = await alice
+        const group = await alice.agent
             .post("/api/groups/create")
-            .send({ name: "Weekend trip", participants: [bobUser._id] });
+            .send({ name: "Weekend trip", participants: [bob.user._id] });
         expect(group.status).toBe(201);
         vi.clearAllMocks();
 
-        await alice.post(`/api/messages/send/${group.body._id}`).send({ message: "Tickets booked" });
+        await sendSealed(alice, group.body._id, { message: "Tickets booked" });
 
         await vi.waitFor(() => expect(webPush.sendNotification).toHaveBeenCalled());
         const payloads = vi.mocked(webPush.sendNotification).mock.calls.map(([, body]) => JSON.parse(body as string));
-        expect(payloads.filter((p) => p.body === "Alice Sender: Tickets booked")).toHaveLength(1);
+        expect(payloads.filter((p) => p.body === "Alice Sender: New message")).toHaveLength(1);
         expect(payloads.every((p) => p.title === "Weekend trip")).toBe(true);
         expect(vi.mocked(webPush.sendNotification).mock.calls.map(([t]) => t.endpoint)).not.toContain(subscription(21).endpoint);
     });
@@ -130,7 +131,7 @@ describe("notifications for new messages", () => {
         enablePush();
         vi.mocked(webPush.sendNotification).mockRejectedValueOnce(Object.assign(new Error("Gone"), { statusCode: 410 }));
 
-        await alice.post(`/api/messages/send/${bobUser._id}`).send({ message: "Hello?" });
+        await sendSealed(alice, bob.user._id, { message: "Hello?" });
 
         await vi.waitFor(async () =>
             expect(await PushSubscription.countDocuments({ endpoint: subscription(20).endpoint })).toBe(0),
@@ -138,7 +139,7 @@ describe("notifications for new messages", () => {
     });
 
     test("sends nothing when push is not set up", async () => {
-        await alice.post(`/api/messages/send/${bobUser._id}`).send({ message: "Quiet" });
+        await sendSealed(alice, bob.user._id, { message: "Quiet" });
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(webPush.sendNotification).not.toHaveBeenCalled();
     });

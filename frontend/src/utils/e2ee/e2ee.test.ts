@@ -11,7 +11,8 @@ import {
     type Identity,
 } from "./crypto";
 import { currentIdentity, forgetIdentity, loadIdentity, setUpEncryption, unlockEncryption } from "./identity";
-import { forgetChatKeys, openMessage, sealForChat, sendSealed, type NewChatKey } from "./chats";
+import { MissingKeyError, chatKeyHolders, forgetChatKeys, openMessage, sealForChat, sendSealed, type NewChatKey } from "./chats";
+import { generatePassphrase, tidyPassphrase } from "./passphrase";
 import type { Message } from "../../types";
 
 // Low PBKDF2 work so the tests stay fast; the real default is 600,000
@@ -57,6 +58,22 @@ describe("crypto", () => {
     });
 });
 
+describe("passphrases", () => {
+    test("are 20 characters nobody mixes up, and different every time", () => {
+        const made = Array.from({ length: 200 }, generatePassphrase);
+        for (const passphrase of made) expect(passphrase).toMatch(/^([0-9A-HJKMNP-TV-Z]{4}-){4}[0-9A-HJKMNP-TV-Z]{4}$/);
+        expect(new Set(made).size).toBe(200);
+    });
+
+    test("tidying fixes case, dashes and look-alike letters", () => {
+        expect(tidyPassphrase("7k2m qx9r 4tbn wc8h 3fjp")).toBe("7K2M-QX9R-4TBN-WC8H-3FJP");
+        expect(tidyPassphrase("OIL0-0000-0000-0000-0000")).toBe("0110-0000-0000-0000-0000");
+        // One that someone chose themselves is left alone
+        expect(tidyPassphrase("correct horse battery")).toBeNull();
+        expect(tidyPassphrase("alice demo passphrase")).toBeNull();
+    });
+});
+
 describe("identity", () => {
     test("setting up saves the key in IndexedDB and the backup on the server", async () => {
         fetchMock.mockResolvedValueOnce(json(200, { publicKey: "ignored", keyVersion: 1 }));
@@ -87,6 +104,16 @@ describe("identity", () => {
         await unlockEncryption("alice", { publicKey: mine.identity.publicKey, keyVersion: 2, backup: mine.backup }, "alice passphrase");
         expect(currentIdentity()?.keyVersion).toBe(2);
     });
+
+    test("a generated passphrase unlocks however it's typed", async () => {
+        const passphrase = generatePassphrase();
+        const { identity, backup } = await createIdentity(passphrase, ITERATIONS);
+        const myKey = { publicKey: identity.publicKey, keyVersion: 1, backup };
+
+        await unlockEncryption("alice", myKey, ` ${passphrase.toLowerCase().replaceAll("-", " ")} `);
+        expect(currentIdentity()?.publicKey).toBe(identity.publicKey);
+        await expect(unlockEncryption("alice", myKey, generatePassphrase())).rejects.toBeInstanceOf(WrongPassphraseError);
+    });
 });
 
 describe("chats", () => {
@@ -106,11 +133,20 @@ describe("chats", () => {
         fetchMock.mockReset();
     });
 
-    test("text stays plain until everyone in the chat has a key", async () => {
-        fetchMock.mockResolvedValueOnce(
-            json(200, { conversationId: null, ready: false, epoch: null, current: false, members: [], keys: [] }),
+    test("nothing is sent while someone in the chat has no key", async () => {
+        const [me, them] = members();
+        const info = { conversationId: null, epoch: null, current: false, keys: [] };
+        fetchMock.mockImplementation(async () =>
+            json(200, { ...info, ready: false, members: [me, { ...them, publicKey: null, keyVersion: null }] }),
         );
-        expect(await sealForChat("bob", "hello")).toEqual({ message: "hello" });
+        const send = vi.fn<() => Promise<Response>>();
+        await expect(sendSealed("bob", "hello", send)).rejects.toBeInstanceOf(MissingKeyError);
+        expect(send).not.toHaveBeenCalled();
+        expect((await chatKeyHolders("bob")).missing).toEqual(["bob"]);
+
+        // Asks the server again each time, so it works once Bob has a key
+        fetchMock.mockImplementation(async () => json(200, { ...info, ready: true, members: [me, them] }));
+        expect((await sealForChat("bob", "hello")).e2ee.epoch).toBe(1);
     });
 
     test("the first sealed message brings a chat key for every member", async () => {

@@ -9,6 +9,7 @@ import { errorMessage } from "../utils/errorMessage.ts";
 import User, { type PublicUser } from "../models/user.model.ts";
 import Conversation from "../models/conversation.model.ts";
 import type { MessageDocument } from "../models/message.model.ts";
+import { WITH_KEY } from "../utils/chatKeys.ts";
 import { decryptText } from "../utils/encryption.ts";
 import { hasExpired } from "../utils/expiry.ts";
 
@@ -30,6 +31,7 @@ export const getUsersForNewChat = async (req: Request, res: Response) => {
         const users = await User.find({
             _id: { $nin: idsToExclude },
             isPublic: true,
+            ...WITH_KEY,
         }).select("-password");
 
         res.status(200).json(users);
@@ -116,6 +118,7 @@ export const getUsersForSidebar = async (req: Request, res: Response) => {
         const filteredUsers = await User.find({
             _id: { $ne: loggedInUserId },
             isPublic: true,
+            ...WITH_KEY,
         }).select("-password");
 
         res.status(200).json(filteredUsers);

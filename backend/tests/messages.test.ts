@@ -1,12 +1,14 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import Conversation from "../models/conversation.model.ts";
 import Message from "../models/message.model.ts";
-import { createUser, missingId } from "./helpers.ts";
+import { cipher, createUser, editSealed, missingId, sealFor, sendSealed as send } from "./helpers.ts";
 
 let alice, bob, carol;
 let chatId;
 
-const send = (sender, id, body) => sender.agent.post(`/api/messages/send/${id}`).send(body);
+// Sends the body as it is, with no encryption
+const sendPlain = (sender, id, body) => sender.agent.post(`/api/messages/send/${id}`).send(body);
+const edit = (person, id, text) => editSealed(person, chatId, id, text);
 
 beforeAll(async () => {
     [alice, bob, carol] = await Promise.all([createUser(), createUser(), createUser()]);
@@ -33,8 +35,8 @@ describe("sending messages", () => {
         expect(res.body.newMessage.receiverId).toBe(chatId);
     });
 
-    test("text is stored encrypted and returned as plain text", async () => {
-        const res = await send(alice, chatId, { message: "secret plans" });
+    test("a call log is stored encrypted and returned as plain text", async () => {
+        const res = await sendPlain(alice, chatId, { message: "secret plans", isCall: true });
         expect(res.body.newMessage.message).toBe("secret plans");
 
         const stored = await Message.findById(res.body.newMessage._id).lean();
@@ -42,18 +44,21 @@ describe("sending messages", () => {
         expect(stored.message).toMatch(/^[a-f\d]{32}:[a-f\d]+$/);
     });
 
-    test("profanity is masked before saving", async () => {
-        const res = await send(alice, chatId, { message: "this is shit" });
+    test("profanity is masked in text the server can read", async () => {
+        const res = await sendPlain(alice, chatId, { message: "this is shit", isCall: true });
         expect(res.body.newMessage.message).toBe("this is ****");
     });
 
     test("a media message can have no text", async () => {
-        const res = await send(alice, chatId, {
-            mediaUrl: "https://res.cloudinary.com/demo/image/upload/cat.jpg",
+        const { e2ee, ...sealed } = await sealFor(alice, chatId, "");
+        const res = await sendPlain(alice, chatId, {
+            ...sealed,
+            e2ee: { ...e2ee, media: { ...e2ee, data: cipher("the file's key") } },
+            mediaUrl: "https://res.cloudinary.com/demo/raw/upload/cat.bin",
             mediaType: "image",
         });
         expect(res.status).toBe(201);
-        expect(res.body.newMessage).toMatchObject({ message: "", mediaType: "image" });
+        expect(res.body.newMessage).toMatchObject({ mediaType: "image", e2ee: { media: { data: cipher("the file's key") } } });
     });
 
     test("clients can't create system messages", async () => {
@@ -69,7 +74,7 @@ describe("sending messages", () => {
             replyTo: original.body.newMessage._id,
         });
         expect(reply.status).toBe(201);
-        expect(reply.body.newMessage.replyTo.message).toBe("original");
+        expect(reply.body.newMessage.replyTo.message).toBe(cipher("original"));
     });
 
     test("a reply can't quote a message from another chat", async () => {
@@ -111,7 +116,7 @@ describe("sending messages", () => {
         ["an unknown media type", { message: "x", mediaType: "exe" }, undefined],
         ["a bad reply id", { message: "x", replyTo: "nope" }, "Reply is not a valid id"],
     ])("rejects %s", async (_name, body, error) => {
-        const res = await send(alice, chatId, body);
+        const res = await sendPlain(alice, chatId, body);
         expect(res.status).toBe(400);
         if (error) expect(res.body.error).toBe(error);
     });
@@ -177,7 +182,7 @@ describe("reactions, edits and deletes", () => {
     test("reacting twice with the same emoji removes it", async () => {
         const first = await alice.agent.post(`/api/messages/react/${messageId}`).send({ reaction: "👍" });
         expect(first.body.reactions).toEqual([{ userId: alice.user._id, reaction: "👍" }]);
-        expect(first.body.message).toBe("react to me");
+        expect(first.body.message).toBe(cipher("react to me"));
 
         const second = await alice.agent.post(`/api/messages/react/${messageId}`).send({ reaction: "👍" });
         expect(second.body.reactions).toEqual([]);
@@ -195,13 +200,13 @@ describe("reactions, edits and deletes", () => {
     });
 
     test("the sender can edit a message", async () => {
-        const res = await bob.agent.put(`/api/messages/edit/${messageId}`).send({ message: "edited text" });
+        const res = await edit(bob, messageId, "edited text");
         expect(res.status).toBe(200);
-        expect(res.body).toMatchObject({ message: "edited text", isEdited: true });
+        expect(res.body).toMatchObject({ message: cipher("edited text"), isEdited: true });
     });
 
     test("nobody else can edit it", async () => {
-        const res = await alice.agent.put(`/api/messages/edit/${messageId}`).send({ message: "hacked" });
+        const res = await edit(alice, messageId, "hacked");
         expect(res.status).toBe(403);
     });
 

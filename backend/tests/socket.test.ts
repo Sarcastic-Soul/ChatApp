@@ -3,7 +3,7 @@ import { io as connect } from "socket.io-client";
 import type { AddressInfo } from "node:net";
 import jwt from "jsonwebtoken";
 import { server } from "../app.ts";
-import { createUser } from "./helpers.ts";
+import { cipher, createUser, sendSealed } from "./helpers.ts";
 
 let url;
 const sockets = [];
@@ -97,7 +97,7 @@ describe("live events", () => {
         bob = await onlineUser({ fullName: "Bob" });
         carol = await onlineUser({ fullName: "Carol" });
 
-        const res = await alice.agent.post(`/api/messages/send/${bob.user._id}`).send({ message: "first" });
+        const res = await sendSealed(alice, bob.user._id, { message: "first" });
         chatId = res.body.newConversation._id;
     });
 
@@ -112,14 +112,14 @@ describe("live events", () => {
     test("a new message reaches the receiver only", async () => {
         const received = nextEvent(bob.socket, "newMessage");
         const notCarol = noEvent(carol.socket, "newMessage");
-        await alice.agent.post(`/api/messages/send/${chatId}`).send({ message: "live hello" });
+        await sendSealed(alice, chatId, { message: "live hello" });
 
-        expect(await received).toMatchObject({ message: "live hello", receiverId: chatId });
+        expect(await received).toMatchObject({ message: cipher("live hello"), receiverId: chatId });
         await notCarol;
     });
 
     test("a read receipt says how far the reader got", async () => {
-        const sent = await alice.agent.post(`/api/messages/send/${chatId}`).send({ message: "read me" });
+        const sent = await sendSealed(alice, chatId, { message: "read me" });
         const receipt = nextEvent(alice.socket, "messagesRead");
         await bob.agent.post(`/api/messages/read/${chatId}`);
         expect(await receipt).toEqual({
@@ -184,9 +184,9 @@ describe("live events", () => {
 
         const received = nextEvent(bob.socket, "newMessage");
         const notCarol = noEvent(carol.socket, "newMessage");
-        await alice.agent.post(`/api/messages/send/${groupId}`).send({ message: "hi group" });
+        await sendSealed(alice, groupId, { message: "hi group" });
 
-        expect(await received).toMatchObject({ message: "hi group", receiverId: groupId });
+        expect(await received).toMatchObject({ message: cipher("hi group"), receiverId: groupId });
         await notCarol;
     });
 
@@ -202,7 +202,7 @@ describe("live events", () => {
         await quiet;
 
         const notCarol = noEvent(carol.socket, "newMessage");
-        await alice.agent.post(`/api/messages/send/${groupId}`).send({ message: "members only" });
+        await sendSealed(alice, groupId, { message: "members only" });
         await notCarol;
     });
 
@@ -218,8 +218,8 @@ describe("live events", () => {
         await new Promise((resolve) => setTimeout(resolve, 200));
 
         const received = nextEvent(second, "newMessage");
-        await alice.agent.post(`/api/messages/send/${group.body._id}`).send({ message: "welcome back" });
-        expect(await received).toMatchObject({ message: "welcome back" });
+        await sendSealed(alice, group.body._id, { message: "welcome back" });
+        expect(await received).toMatchObject({ message: cipher("welcome back") });
     });
 
     test("going offline is broadcast once the last tab closes", async () => {

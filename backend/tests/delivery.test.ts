@@ -3,11 +3,9 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { Types } from "mongoose";
 import Conversation from "../models/conversation.model.ts";
 import Message from "../models/message.model.ts";
-import { createUser } from "./helpers.ts";
+import { cipher, createUser, sendSealed as send } from "./helpers.ts";
 
 let alice, bob, chatId;
-
-const send = (sender, id, body) => sender.agent.post(`/api/messages/send/${id}`).send(body);
 
 // New people for every test keep each one under the send rate limit
 beforeEach(async () => {
@@ -25,7 +23,7 @@ describe("client message ids", () => {
         expect(first.status).toBe(201);
         expect(retry.status).toBe(200);
         expect(retry.body.newMessage._id).toBe(first.body.newMessage._id);
-        expect(retry.body.newMessage).toMatchObject({ message: "only once", clientId });
+        expect(retry.body.newMessage).toMatchObject({ message: cipher("only once"), clientId });
 
         expect(await Message.countDocuments({ clientId })).toBe(1);
         expect(await Message.countDocuments({ receiverId: chatId })).toBe(2);
@@ -134,8 +132,8 @@ describe("sequence numbers", () => {
         const res = await alice.agent.get(`/api/messages/${chatId}?after=2`);
         expect(res.status).toBe(200);
         expect(res.body.map((m) => [m.seq, m.message])).toEqual([
-            [3, "three"],
-            [4, "four"],
+            [3, cipher("three")],
+            [4, cipher("four")],
         ]);
 
         const none = await alice.agent.get(`/api/messages/${chatId}?after=4`);

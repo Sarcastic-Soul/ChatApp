@@ -6,7 +6,7 @@ import { flushOutbox, stopOutboxRetries } from "./outbox";
 import type { Conversation, Message } from "../types";
 
 vi.mock("@mantine/notifications", () => ({ notifications: { show: vi.fn() } }));
-// Chats here aren't end to end; chats.test.ts covers the sealing
+// Sealing is left out here; e2ee.test.ts covers it
 vi.mock("./e2ee/chats", () => ({
     sendSealed: (_id: string, text: string, send: (fields: { message: string }) => Promise<Response>) =>
         send({ message: text }),

@@ -13,8 +13,8 @@ const useForwardMessage = () => {
     const forwardMessage = async (targetConversationId: string, originalMessage: Message) => {
         setLoading(true);
         try {
-            // An attachment keeps its key between encrypted chats, and is
-            // encrypted or decrypted first when the two chats differ
+            // An encrypted attachment keeps its key; an old plain one is
+            // encrypted first
             const media = await mediaForChat(targetConversationId, originalMessage);
             const body = {
                 mediaUrl: media?.url ?? null,

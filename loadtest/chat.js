@@ -10,6 +10,7 @@
 // Never point it at production: it signs up two users per pair.
 
 import http from "k6/http";
+import { b64encode } from "k6/encoding";
 import { check } from "k6";
 import exec from "k6/execution";
 import { WebSocket } from "k6/websockets";
@@ -51,6 +52,13 @@ const json = { "Content-Type": "application/json" };
 // Overrides the cookie jar, which would otherwise send the last user's login
 const as = (user) => ({ headers: json, cookies: { jwt: { value: user.token, replace: true } } });
 
+// Every message has to be end-to-end encrypted. The server can't check the
+// cryptography, only the shape, so base64 of made-up text stands in for keys
+// and ciphertext, and the numbers leave out the browser's own work.
+const IV = b64encode("twelve bytes");
+const fakeKey = (seed) => b64encode(seed.repeat(8).slice(0, 65));
+const sealed = (text) => ({ message: b64encode(text), e2ee: { epoch: 1, iv: IV } });
+
 const signUp = (username) => {
     const res = http.post(
         `${BASE_URL}/api/auth/signup`,
@@ -58,7 +66,11 @@ const signUp = (username) => {
         { headers: json },
     );
     check(res, { "signed up": (r) => r.status === 201 });
-    return { id: res.json("_id"), token: res.cookies.jwt[0].value };
+    const user = { id: res.json("_id"), token: res.cookies.jwt[0].value };
+    const backup = { salt: b64encode("sixteen byte salt"), iv: IV, data: fakeKey(username), iterations: 600000 };
+    const key = http.put(`${BASE_URL}/api/keys/me`, JSON.stringify({ publicKey: fakeKey(username), backup }), as(user));
+    check(key, { "key saved": (r) => r.status === 200 });
+    return user;
 };
 
 export function setup() {
@@ -67,11 +79,23 @@ export function setup() {
     for (let i = 0; i < PAIRS; i += 1) {
         const sender = signUp(`k6s_${run}_${i}`);
         const receiver = signUp(`k6r_${run}_${i}`);
+        // The first message brings the chat key, with a copy for each of them
+        const newKey = {
+            epoch: 1,
+            envelopes: [sender, receiver].map(({ id }) => ({
+                userId: id,
+                keyVersion: 1,
+                ephemeralKey: fakeKey(id),
+                iv: IV,
+                wrappedKey: fakeKey(id),
+            })),
+        };
         const first = http.post(
             `${BASE_URL}/api/messages/send/${receiver.id}`,
-            JSON.stringify({ message: "hello" }),
+            JSON.stringify({ ...sealed("hello"), newKey }),
             as(sender),
         );
+        check(first, { "chat started": (r) => r.status === 201 });
         pairs.push({ sender, receiver, chatId: first.json("newConversation._id") });
     }
     return { pairs };
@@ -90,9 +114,9 @@ export default function (data) {
 
     const startSending = () => {
         sender = setInterval(() => {
-            const text = `k6 ${exec.vu.idInTest} ${count++}`;
-            sentAt.set(text, Date.now());
-            http.asyncRequest("POST", sendUrl, JSON.stringify({ message: text }), as(pair.sender)).then(
+            const body = sealed(`k6 ${exec.vu.idInTest} ${count++}`);
+            sentAt.set(body.message, Date.now());
+            http.asyncRequest("POST", sendUrl, JSON.stringify(body), as(pair.sender)).then(
                 (res) => sendFailed.add(res.status !== 201),
             );
         }, SEND_EVERY_MS);

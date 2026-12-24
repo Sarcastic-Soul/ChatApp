@@ -142,6 +142,12 @@ p {
     background-color: var(--mantine-color-yellow-light);
 }
 
+/* In place of the message box when someone has no encryption key */
+.no-key-note {
+    border-top: 1px solid var(--line);
+    background-color: var(--surface-sunk);
+}
+
 /* Matching words in message search results */
 .search-hit {
     background: var(--mantine-primary-color-light);

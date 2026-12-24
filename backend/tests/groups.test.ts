@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import Conversation from "../models/conversation.model.ts";
 import Message from "../models/message.model.ts";
-import { createUser, missingId } from "./helpers.ts";
+import { createUser, missingId, sendSealed } from "./helpers.ts";
 
 let owner, member, outsider, privateUser;
 
@@ -169,11 +169,11 @@ describe("managing a group", () => {
     });
 
     test("members can send messages to the group", async () => {
-        const res = await member.agent.post(`/api/messages/send/${groupId}`).send({ message: "hello team" });
+        const res = await sendSealed(member, groupId, { message: "hello team" });
         expect(res.status).toBe(201);
         expect(res.body.newMessage.receiverId).toBe(groupId);
 
-        const blocked = await outsider.agent.post(`/api/messages/send/${groupId}`).send({ message: "hi?" });
+        const blocked = await sendSealed(outsider, groupId, { message: "hi?" });
         expect(blocked.status).toBe(403);
     });
 
@@ -194,7 +194,7 @@ describe("managing a group", () => {
 
 test("system messages can't be forged through the send route", async () => {
     const res = await createGroup(owner, { name: "Forgery", participants: [member.user._id] });
-    await member.agent.post(`/api/messages/send/${res.body._id}`).send({ message: "x", isSystem: true });
+    await sendSealed(member, res.body._id, { message: "x", isSystem: true });
     const forged = await Message.countDocuments({ receiverId: res.body._id, senderId: member.user._id, isSystem: true });
     expect(forged).toBe(0);
 });

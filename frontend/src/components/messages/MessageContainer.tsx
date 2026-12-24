@@ -324,7 +324,21 @@ const MessageContainer = () => {
                     )}
 
                     <Messages searchQuery={searchQuery} />
-                    <MessageInput />
+                    {trust.missing.length > 0 ? (
+                        <Group className="no-key-note" role="status" gap="sm" px="md" py="md" wrap="nowrap">
+                            <LockSimpleIcon size={18} style={{ flexShrink: 0 }} />
+                            <Text size="sm" style={{ flex: 1 }}>
+                                {trust.missing.map(nameOf).join(", ")}{" "}
+                                {trust.missing.length === 1 ? "hasn't" : "haven't"} set up encryption yet. You can send
+                                messages here once they log in and finish setting up.
+                            </Text>
+                            <Button variant="default" style={{ minHeight: 44, flexShrink: 0 }} onClick={trust.reload}>
+                                Check again
+                            </Button>
+                        </Group>
+                    ) : (
+                        <MessageInput />
+                    )}
                 </>
             )}
             <ForwardModal />

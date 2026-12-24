@@ -11,7 +11,7 @@ import { server } from "../app.ts";
 import { setUpRedis } from "../config/redis.ts";
 import { io, isOnline } from "../socket/socket.ts";
 import { redisPresence } from "../socket/presence.ts";
-import { createUser } from "./helpers.ts";
+import { cipher, createUser, sendSealed } from "./helpers.ts";
 
 // Needs a real Redis: CI runs one as a service. Locally, for example:
 //   docker run --rm -p 6390:6379 redis:8-alpine
@@ -152,13 +152,13 @@ describe.skipIf(!REDIS_URL)("with Redis", () => {
             expect(online).toEqual(expect.arrayContaining([alice.user._id, bob.user._id]));
 
             const received = nextEvent(bobSocket, "newMessage");
-            await alice.agent.post(`/api/messages/send/${bob.user._id}`).send({ message: "across servers" });
-            expect(await received).toMatchObject({ message: "across servers" });
+            await sendSealed(alice, bob.user._id, { message: "across servers" });
+            expect(await received).toMatchObject({ message: cipher("across servers") });
         });
 
         test("the message rate limit is counted in Redis", async () => {
             const [alice, bob] = await Promise.all([createUser(), createUser()]);
-            await alice.agent.post(`/api/messages/send/${bob.user._id}`).send({ message: "count me" });
+            await sendSealed(alice, bob.user._id, { message: "count me" });
             expect(await redis.get(`rate:messages:${alice.user._id}`)).toBe("1");
         });
     });

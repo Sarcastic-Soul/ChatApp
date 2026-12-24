@@ -84,8 +84,8 @@ export const editMessage = async (req: ValidatedRequest<typeof editMessageSchema
 
         const conversation = await Conversation.findById(message.receiverId);
 
-        // The new text follows the chat's current rules, so an edit in a
-        // chat that went end to end gets encrypted too
+        // The new text follows today's rules, so editing an old message from
+        // before encryption was always on encrypts it too
         if (conversation) {
             const refusal = await checkChatKey({
                 conversation,

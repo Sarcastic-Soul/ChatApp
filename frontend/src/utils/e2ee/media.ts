@@ -1,11 +1,11 @@
 import { decryptBytes, encryptBytes } from "./crypto";
-import { isEndToEnd } from "./chats";
+import { requireKeys } from "./chats";
 import { uploadToCloudinary } from "../upload";
 import type { MediaSecret, MediaType, Message } from "../../types";
 
-// Attachments in end-to-end chats. The browser encrypts the file with a
-// key made just for it and uploads the ciphertext, so the media host only
-// stores bytes it can't read. The key travels inside the encrypted message
+// Attachments. The browser encrypts the file with a key made just for it and
+// uploads the ciphertext, so the media host only stores bytes it can't read.
+// The key travels inside the encrypted message
 // (see sealForChat in chats.ts).
 
 // Photos are scaled down to this before they're sent
@@ -139,30 +139,25 @@ const sealFile = async (file: Blob, type: MediaType): Promise<Attachment> => {
     return { url, type, secret: { key, iv, mime, width, height, preview } };
 };
 
-// Uploads a file for a chat: encrypted when the chat is end to end
+// Uploads a file for a chat, encrypted. Checks first that the chat can take
+// it, so nothing is uploaded for a message that can't be sent.
 export const attachFile = async (chatId: string, file: Blob, type: MediaType): Promise<Attachment> => {
-    if (await isEndToEnd(chatId)) return sealFile(file, type);
-    const blob = type === "image" ? (await describeImage(file)).blob : file;
-    const name = file instanceof File && blob === file ? undefined : "photo.jpg";
-    return { url: await uploadToCloudinary(blob, undefined, { name }), type };
+    await requireKeys(chatId);
+    return sealFile(file, type);
 };
 
-// The attachment of a message being forwarded to another chat. Between two
-// encrypted chats the same upload is reused and only its key is shared
-// again. Otherwise the file is fetched and uploaded the way the other chat
-// needs it.
+// The attachment of a message being forwarded to another chat. The same
+// upload is reused and only its key is shared again. A file from before
+// encryption was always on is fetched and encrypted first.
 export const mediaForChat = async (
     chatId: string,
     message: Pick<Message, "mediaUrl" | "mediaType" | "media">,
 ): Promise<Attachment | null> => {
     const { mediaUrl: url, mediaType: type, media } = message;
     if (!url) return null;
-    const endToEnd = await isEndToEnd(chatId);
-    if (media && endToEnd) return { url, type, secret: media };
-    if (!media && !endToEnd) return { url, type };
+    if (media) return { url, type, secret: media };
 
-    const source = media ? await openMedia(url, media) : url;
-    const res = await fetch(source, { credentials: "omit" });
+    const res = await fetch(url, { credentials: "omit" });
     if (!res.ok) throw new Error("Couldn't load the attachment");
     return attachFile(chatId, await res.blob(), type);
 };

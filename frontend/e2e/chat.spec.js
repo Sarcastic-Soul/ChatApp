@@ -1,9 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const stamp = Date.now().toString(36);
 
-const PASSPHRASE = "e2e test passphrase";
-
+// Returns the passphrase the new account was given
 const signUp = async (page, fullName, username) => {
     await page.goto("/signup");
     await page.getByRole("textbox", { name: "Full name" }).fill(fullName);
@@ -12,12 +12,13 @@ const signUp = async (page, fullName, username) => {
     await page.getByRole("textbox", { name: "Confirm password" }).fill("password123");
     await page.getByRole("button", { name: "Create account" }).click();
 
-    // A new account picks the passphrase that backs up its key
-    await expect(page.getByRole("heading", { name: "Choose a passphrase" })).toBeVisible();
-    await page.getByRole("textbox", { name: "Passphrase", exact: true }).fill(PASSPHRASE);
-    await page.getByRole("textbox", { name: "Confirm passphrase" }).fill(PASSPHRASE);
-    await page.getByRole("button", { name: "Turn on encryption" }).click();
+    // A new account is given the passphrase that backs up its key
+    await expect(page.getByRole("heading", { name: "Save your passphrase" })).toBeVisible();
+    const passphrase = await page.getByLabel("Your passphrase", { exact: true }).innerText();
+    await page.getByRole("checkbox", { name: "I've saved it somewhere safe" }).check();
+    await page.getByRole("button", { name: "Continue to your chats" }).click();
     await expect(page.getByRole("navigation", { name: "Chats" })).toBeVisible();
+    return passphrase;
 };
 
 // A 1x1 PNG
@@ -60,7 +61,7 @@ test("two people chat in real time", async ({ browser }) => {
     const bob = await bobContext.newPage();
 
     await signUp(alice, "Alice Test", `alice_${stamp}`);
-    await signUp(bob, "Bob Test", `bob_${stamp}`);
+    const bobsPassphrase = await signUp(bob, "Bob Test", `bob_${stamp}`);
 
     // Alice starts a chat with Bob
     await alice.getByRole("button", { name: "New chat or group" }).click();
@@ -147,7 +148,7 @@ test("two people chat in real time", async ({ browser }) => {
     await bobLaptop.getByRole("textbox", { name: "Passphrase", exact: true }).fill("not the passphrase");
     await bobLaptop.getByRole("button", { name: "Unlock" }).click();
     await expect(bobLaptop.getByRole("main").getByText("That passphrase didn't work.")).toBeVisible();
-    await bobLaptop.getByRole("textbox", { name: "Passphrase", exact: true }).fill(PASSPHRASE);
+    await bobLaptop.getByRole("textbox", { name: "Passphrase", exact: true }).fill(bobsPassphrase);
     await bobLaptop.getByRole("button", { name: "Unlock" }).click();
     await bobLaptop.getByRole("navigation", { name: "Chats" }).getByText("Alice Test").click();
     await expect(bobLaptop.getByRole("main").getByText("Hi Bob, it's Alice")).toBeVisible();
@@ -203,6 +204,107 @@ test("a group chat is encrypted for every member", async ({ browser }) => {
     }
 
     for (const page of people) await page.context().close();
+});
+
+test("a new passphrase can be downloaded, and has to be saved to go on", async ({ page }) => {
+    const username = `gina_${stamp}`;
+    await page.goto("/signup");
+    await page.getByRole("textbox", { name: "Full name" }).fill("Gina Test");
+    await page.getByRole("textbox", { name: "Username" }).fill(username);
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill("password123");
+    await page.getByRole("textbox", { name: "Confirm password" }).fill("password123");
+    await page.getByRole("button", { name: "Create account" }).click();
+    const passphrase = await page.getByLabel("Your passphrase", { exact: true }).innerText();
+
+    const save = async (button) => {
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: button }).click();
+        return download;
+    };
+    const text = await save("Download as a text file");
+    expect(text.suggestedFilename()).toBe(`chatapp-passphrase-${username}.txt`);
+    expect(await readFile(await text.path(), "utf8")).toContain(passphrase);
+
+    const image = await save("Download as a QR code image");
+    expect(image.suggestedFilename()).toBe(`chatapp-passphrase-${username}.png`);
+    const png = await readFile(await image.path());
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    // For checking the QR code with a scanner
+    await test.info().attach("passphrase", { body: passphrase, contentType: "text/plain" });
+    await test.info().attach("qr", { body: png, contentType: "image/png" });
+
+    await page.getByRole("button", { name: "Continue to your chats" }).click();
+    await expect(page.getByText("Save your passphrase first, then tick this box.")).toBeVisible();
+    await page.getByRole("checkbox", { name: "I've saved it somewhere safe" }).check();
+    await page.getByRole("button", { name: "Continue to your chats" }).click();
+    await expect(page.getByRole("navigation", { name: "Chats" })).toBeVisible();
+});
+
+// The demo data is encrypted by the server's seed script, not by a browser,
+// so this is what shows the two agree
+test("the demo account's chats are encrypted and readable", async ({ page }) => {
+    await page.context().route("https://res.cloudinary.com/**", (route) => route.abort());
+    await page.goto("/login");
+    await page.getByRole("textbox", { name: "Username" }).fill("alice");
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill("password123");
+    await page.getByRole("button", { name: "Log in" }).click();
+    await page.getByRole("button", { name: "Unlock" }).click();
+
+    const chats = page.getByRole("navigation", { name: "Chats" });
+    await chats.getByText("Bob Johnson").click();
+    const chat = page.getByRole("main");
+    await expect(chat.getByText("Banana found!")).toBeVisible();
+    await expect(chat.getByLabel("End-to-end encrypted")).toBeVisible();
+    await expect(page.getByText("This message can't be decrypted")).toHaveCount(0);
+
+    // The seeded chat key is good, so her message needs no new one
+    await chat.getByRole("textbox", { name: "Message", exact: true }).fill("Sent with the seeded key");
+    const send = page.waitForRequest(isSend);
+    await chat.getByRole("button", { name: "Send" }).click();
+    const sent = (await send).postDataJSON();
+    expect(sent.e2ee.epoch).toBe(1);
+    expect(sent.newKey).toBeUndefined();
+    await expect(chat.getByText("Sent with the seeded key")).toBeVisible();
+});
+
+test("a chat with someone who has no key can't be written in", async ({ browser }) => {
+    const hugo = await browser.newContext();
+    const signup = await hugo.request.post("/api/auth/signup", {
+        data: { fullName: "Hugo Nokey", username: `hugo_${stamp}`, password: "password123", confirmPassword: "password123" },
+    });
+    const { _id: hugoId } = await signup.json();
+
+    const ivy = await (await browser.newContext()).newPage();
+    await signUp(ivy, "Ivy Test", `ivy_${stamp}`);
+    // A call log is the one thing that can start such a chat today
+    const call = await ivy.request.post(`/api/messages/send/${hugoId}`, {
+        data: { message: "Missed voice call", isCall: true },
+    });
+    expect(call.status()).toBe(201);
+    await ivy.reload();
+    await ivy.getByRole("navigation", { name: "Chats" }).getByText("Hugo Nokey").click();
+
+    await expect(ivy.getByText("Hugo Nokey hasn't set up encryption yet.")).toBeVisible();
+    const box = ivy.getByRole("textbox", { name: "Message", exact: true });
+    await expect(box).toHaveCount(0);
+
+    // Hugo finishes signing up, and the chat opens
+    const page = await hugo.newPage();
+    await page.goto("/login");
+    await page.getByRole("textbox", { name: "Username" }).fill(`hugo_${stamp}`);
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill("password123");
+    await page.getByRole("button", { name: "Log in" }).click();
+    await page.getByRole("checkbox", { name: "I've saved it somewhere safe" }).check();
+    await page.getByRole("button", { name: "Continue to your chats" }).click();
+    await expect(page.getByRole("navigation", { name: "Chats" })).toBeVisible();
+
+    await ivy.getByRole("button", { name: "Check again" }).click();
+    await box.fill("Now it works");
+    await ivy.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("Now it works").first()).toBeVisible();
+
+    await hugo.close();
+    await ivy.context().close();
 });
 
 test("a wrong password shows an error", async ({ page }) => {

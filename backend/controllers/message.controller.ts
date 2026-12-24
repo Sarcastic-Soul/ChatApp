@@ -12,7 +12,7 @@ import { cleanProfanity } from "../utils/profanityFilter.ts";
 import { messageNotification, sendPushToUsers } from "../utils/push.ts";
 import { searchTokensFor } from "../utils/searchIndex.ts";
 import { ensureSequenced, nextSeq, recordMessage } from "../utils/sequence.ts";
-import { checkChatKey } from "../utils/chatKeys.ts";
+import { checkChatKey, everyoneHasKeys, memberKeys, noKey } from "../utils/chatKeys.ts";
 import { expiryFor, notExpired } from "../utils/expiry.ts";
 import { outgoingText, readableMessage, refuseKeys, type ReadableMessage } from "../utils/outgoing.ts";
 
@@ -56,6 +56,12 @@ export const sendMessage = async (req: ValidatedRequest<typeof sendMessageSchema
                     return res
                         .status(403)
                         .json({ error: "You cannot message a private user." });
+                }
+
+                // Checked before the chat is made, so a refusal leaves nothing behind
+                if (!isCall) {
+                    const members = await memberKeys([senderId, receiver._id]);
+                    if (!everyoneHasKeys(members)) return refuseKeys(res, noKey(members));
                 }
 
                 conversation = await Conversation.create({

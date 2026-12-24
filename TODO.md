@@ -74,6 +74,9 @@ otherwise.
         and a passphrase-protected backup go to the server
   - [x] Random chat key per epoch, sealed for each member with ECDH and
         HKDF, replaced when someone joins, leaves or resets their key
+  - [x] Always on: plain text is refused, and someone with no key can't be
+        messaged or added to a group
+  - [x] Passphrase made by the app, saved as a text file or QR image
   - [x] Private key in IndexedDB as a non-extractable `CryptoKey`
   - [x] Profanity filter in the browser, consent before magic reply, search
         on the device, "New message" push notifications

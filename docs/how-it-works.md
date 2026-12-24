@@ -11,7 +11,7 @@
 | [Several servers](#several-servers) | Redis joins the Socket.IO servers together |
 | [End-to-end encryption](#end-to-end-encryption) | Keys made in the browser; the server only sees ciphertext |
 | [Encryption at rest](#encryption-at-rest) | AES-256-CBC for text the server can read |
-| [Search](#search) | Keyed hashes of words, so encrypted text can still be found |
+| [Search](#search) | In the browser for messages, on the server for call logs and old plain messages |
 | [Input checks](#input-checks) | zod schemas on every route and socket event |
 | [Calls](#calls) | WebRTC between browsers, with STUN and TURN |
 | [Notifications](#notifications) | Web Push with VAPID keys and a service worker |
@@ -81,6 +81,8 @@ See [Load test](testing.md#load-test) for numbers.
 
 ## End-to-end encryption
 
+It's always on. The browser never sends a message as plain text, and the server refuses one that is.
+
 **User keys**
 
 | What | Where it lives | Notes |
@@ -88,13 +90,26 @@ See [Load test](testing.md#load-test) for numbers.
 | Public key (P-256 ECDH) | Server (`PUT /api/keys/me`) | Made in the browser with the Web Crypto API |
 | Private key | IndexedDB, as a non-extractable `CryptoKey` | Page scripts can use it but can't read it out |
 | Private key backup | Server | Encrypted with AES-GCM under a key made from the passphrase (PBKDF2-SHA256, 600,000 rounds), so a new browser can restore it |
-| Passphrase | Only in the user's head | The server never gets it |
+| Passphrase | With the user, as a text file, QR image or note | The server never gets it, so nobody can recover it |
+
+**The passphrase**
+
+- The browser makes it at sign-up: 20 random characters in groups of four, which is 100 bits and far too many to guess. Letters that look like digits (I, L, O) are left out.
+- The user copies it, or downloads it as a text file or a QR image. All of that happens in the browser.
+- The key is only made once they say they've saved it.
+- On a new device, capitals, spaces and dashes don't matter. Accounts that chose their own passphrase earlier can still use it.
 
 **Chat keys**
 
 - Each chat has a random AES-GCM-256 key.
 - It's sealed once per member: a one-time ECDH key pair and the member's public key give a shared secret, HKDF-SHA256 turns that into an AES key, and that wraps the chat key.
-- Once every member of a chat has a key, the server refuses plain text there (`409` with `code: "keys_changed"`), so every new message is ciphertext.
+- The server refuses plain text (`409` with `code: "keys_changed"`), apart from call logs.
+
+**Someone with no key**
+
+- New accounts make a key before they see any chat. That leaves accounts from before this rule, and sign-ups that stopped halfway.
+- They don't show up in the lists of people to chat with, and can't be messaged or added to a group (`403` with `code: "no_key"`).
+- If they're already in a chat, it can still be read, but a notice takes the place of the message box until they finish setting up.
 
 **Key changes**
 
@@ -106,10 +121,10 @@ See [Load test](testing.md#load-test) for numbers.
 
 **Attachments**
 
-- In an end-to-end chat the browser makes a new AES-GCM-256 key for each file, encrypts the file and uploads the ciphertext.
+- The browser makes a new AES-GCM-256 key for each file, encrypts the file and uploads the ciphertext.
 - The file's key, type, size and a tiny blurred preview go inside the encrypted message, sealed with the chat key.
-- The server refuses an attachment without that sealed part in an encrypted chat, so nothing readable can be uploaded there by mistake.
-- Forwarding to another encrypted chat reuses the same upload and only shares the key again.
+- The server refuses an attachment without that sealed part.
+- Forwarding to another chat reuses the same upload and only shares the key again.
 - Photos load blurred first, and a video is only downloaded when someone presses play.
 
 **Checking keys**
@@ -129,29 +144,31 @@ See [Load test](testing.md#load-test) for numbers.
 | Media metadata | The server sees that a message has a photo, video or voice note, and Cloudinary sees the encrypted file's size |
 | Metadata | Reactions, who talks to whom and when, and edit and read states are visible to the server |
 | Unchecked keys | Safety numbers only protect people who compare them |
-| Weak passphrases | Can be guessed offline by someone with the database, since PBKDF2 only slows that down |
+| Old passphrases | Ones people chose themselves, before the app made them, can be guessed offline by someone with the database. PBKDF2 only slows that down |
 | Push notifications | Say "New message" instead of the text |
 | Magic reply | Sends recent messages to Groq as plain text, after asking |
 | Search | Only finds encrypted messages already in this browser's cache |
 
 ## Encryption at rest
 
-- **What:** text the server can read (chats where someone has no key yet, call logs, group notices).
+- **What:** text the server can read (call logs, group notices, and messages from before end-to-end encryption was always on).
 - **How:** AES-256-CBC (Node `crypto`) with a random IV before it is saved.
 - **When it's decrypted:** only when a member of the chat asks for it.
 - The server won't start without `ENCRYPTION_KEY`.
 
 ## Search
 
-Text encrypted at rest can't go in a MongoDB text index, so each message also gets a **blind index**.
+End-to-end encrypted messages are searched in the browser, among the messages in its own cache.
+
+The server searches the rest: call logs, and messages from before encryption was always on. Text encrypted at rest can't go in a MongoDB text index, so each of those also gets a **blind index**.
 
 - **What's stored:** keyed hashes (HMAC-SHA256, with a key derived from `ENCRYPTION_KEY`) of each word and its word starts, from 3 to 12 letters. Two-letter words are stored whole.
 - **Example:** "meeting" is stored as the hashes of "mee", "meet", ... "meeting", so typing "meet" finds it.
 - **A search** hashes the query words the same way, finds messages with every hash in chats the user belongs to, then decrypts the hits and checks them again.
 - **The trade-off:** someone with only the database sees hashes, not words, but can tell when two messages share a word.
-- **Edits and deletes:** edits update the hashes and deletes clear them.
+- **Edits and deletes:** both clear the hashes. An edited message is end-to-end encrypted from then on.
 - **Older messages:** `pnpm run backfill:search` adds hashes to messages saved before search existed.
-- **End-to-end encrypted messages** get no hashes. The browser searches its own cache for them and merges the results.
+- The browser merges both sets of results.
 
 ## Input checks
 
@@ -188,5 +205,5 @@ Text encrypted at rest can't go in a MongoDB text index, so each message also ge
 - The browser uploads the file straight to Cloudinary.
 - Files never pass through the API server.
 - Photos larger than 1600 pixels are scaled down in the browser first.
-- In end-to-end chats the file is encrypted before upload (see [End-to-end encryption](#end-to-end-encryption)), up to 10 MB.
-- Photos and avatars the server can read are requested at the size shown, in the best format the browser takes.
+- Files sent in a chat are encrypted before upload (see [End-to-end encryption](#end-to-end-encryption)), up to 10 MB.
+- Avatars, group icons and older unencrypted photos are requested at the size shown, in the best format the browser takes.

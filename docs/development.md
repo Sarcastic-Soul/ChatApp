@@ -59,6 +59,8 @@ cd backend
 pnpm run seed
 ```
 
+Every demo user has the password `password123` and the encryption passphrase `<username> demo passphrase`.
+
 **4. Start both servers** in two terminals
 
 ```bash
@@ -150,6 +152,7 @@ ChatApp/
 │   ├── config/           # Allowed CORS origins, required env variables, Redis setup
 │   ├── controllers/      # Route handlers (auth, messages, groups, users, uploads)
 │   ├── db/               # MongoDB connection
+│   ├── demo/             # Demo people and chats, and the code that encrypts them
 │   ├── middleware/       # Auth check, rate limit, zod validation
 │   ├── models/           # Mongoose schemas (User, Message, Conversation)
 │   ├── routes/           # REST routes
@@ -161,7 +164,7 @@ ChatApp/
 │   ├── types/            # Express request type additions (req.user)
 │   ├── app.ts            # Express app with every route attached
 │   ├── Dockerfile        # Production image
-│   ├── seed.ts           # Demo data
+│   ├── seed.ts           # Loads the demo data
 │   ├── server.ts         # Entry point, starts the server
 │   └── tsconfig.json     # Type checking only; Node runs the .ts files
 ├── deploy/

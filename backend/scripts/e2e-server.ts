@@ -13,4 +13,13 @@ const stop = async () => {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
+// Before the server starts: seeding empties the database first
+if (process.env.SEED_DEMO) {
+    const { default: mongoose } = await import("mongoose");
+    const { seedDemoData } = await import("../demo/data.ts");
+    await mongoose.connect(process.env.MONGO_DB_URI);
+    await seedDemoData();
+    await mongoose.disconnect();
+}
+
 await import("../server.ts");

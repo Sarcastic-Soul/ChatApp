@@ -1,5 +1,6 @@
 import { openDB, deleteDB, type DBSchema, type IDBPDatabase } from "idb";
-import { createIdentity, restoreIdentity, type Identity, type KeyBackup } from "./crypto";
+import { createIdentity, restoreIdentity, WrongPassphraseError, type Identity, type KeyBackup } from "./crypto";
+import { tidyPassphrase } from "./passphrase";
 import type { ApiError } from "../../types";
 
 // The logged-in user's key pair in this browser. The private key is saved
@@ -87,7 +88,13 @@ export const unlockEncryption = async (userId: string, myKey: MyKey, passphrase:
     if (!myKey.backup || !myKey.publicKey || myKey.keyVersion == null) {
         throw new Error("There's no key backup for this account.");
     }
-    const identity = await restoreIdentity(myKey.backup, passphrase);
+    const { backup } = myKey;
+    const identity = await restoreIdentity(backup, passphrase).catch((error: unknown) => {
+        // Exactly as typed first, then as a generated passphrase
+        const tidied = tidyPassphrase(passphrase);
+        if (!(error instanceof WrongPassphraseError) || !tidied || tidied === passphrase) throw error;
+        return restoreIdentity(backup, tidied);
+    });
     if (identity.publicKey !== myKey.publicKey) {
         throw new Error("This backup doesn't match your account's key.");
     }

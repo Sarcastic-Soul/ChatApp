@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Alert, Button, Loader, PasswordInput, Stack } from "@mantine/core";
+import { Alert, Button, Checkbox, Loader, PasswordInput, Stack } from "@mantine/core";
 import { WarningIcon } from "@phosphor-icons/react";
 import AuthLayout from "./AuthLayout";
+import SavePassphrase from "./SavePassphrase";
 import { useAuthContext } from "../context/useAuthContext";
 import useLogout from "../hooks/useLogout";
 import {
@@ -14,14 +15,14 @@ import {
     type MyKey,
 } from "../utils/e2ee/identity";
 import { WrongPassphraseError } from "../utils/e2ee/crypto";
+import { generatePassphrase } from "../utils/e2ee/passphrase";
 import { forgetChatKeys } from "../utils/e2ee/chats";
 import { DEMO_ACCOUNT } from "../utils/demo";
 import { errorMessage } from "../utils/errorMessage";
 
 // Stands in front of the chat until this browser holds the user's private
 // key: made fresh on first use, or restored from the passphrase backup.
-
-const MIN_LENGTH = 8;
+// Nobody gets past it without a key, so every chat can be encrypted.
 
 type Mode =
     | { name: "checking" }
@@ -36,22 +37,25 @@ const EncryptionGate = ({ children }: { children: ReactNode }) => {
     const { loading: loggingOut, logout } = useLogout();
     const [mode, setMode] = useState<Mode>({ name: "checking" });
     const [passphrase, setPassphrase] = useState("");
-    const [confirm, setConfirm] = useState("");
-    // Shown under the field it belongs to
-    const [error, setError] = useState<{ on: "passphrase" | "confirm"; text: string } | null>(null);
+    // Made once, so the one on screen is always the one that gets used
+    const [generated] = useState(generatePassphrase);
+    const [saved, setSaved] = useState(false);
+    // Shown under the passphrase field or the "I've saved it" box
+    const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
     const userId = authUser?._id ?? "";
-    const isDemo = authUser?.username === DEMO_ACCOUNT.username;
+    const username = authUser?.username ?? "";
+    const isDemo = username === DEMO_ACCOUNT.username;
+    const newPassphrase = isDemo ? DEMO_ACCOUNT.passphrase : generated;
 
     // The demo account's passphrase is public, like its password, so every
     // visitor sets up and unlocks the same key
     const go = useCallback(
         (next: Mode) => {
-            const fill = isDemo ? DEMO_ACCOUNT.passphrase : "";
             setMode(next);
-            setPassphrase(fill);
-            setConfirm(fill);
+            setPassphrase(isDemo ? DEMO_ACCOUNT.passphrase : "");
+            setSaved(false);
             setError(null);
         },
         [isDemo],
@@ -93,15 +97,12 @@ const EncryptionGate = ({ children }: { children: ReactNode }) => {
     const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         if (mode.name !== "create" && mode.name !== "reset" && mode.name !== "unlock") return;
-        if (mode.name !== "unlock") {
-            if (passphrase.length < MIN_LENGTH) return setError({ on: "passphrase", text: `Use at least ${MIN_LENGTH} characters.` });
-            if (passphrase !== confirm) return setError({ on: "confirm", text: "The passphrases don't match." });
-        }
+        if (mode.name !== "unlock" && !isDemo && !saved) return setError("Save your passphrase first, then tick this box.");
         setBusy(true);
         setError(null);
         try {
             if (mode.name === "unlock") await unlockEncryption(userId, mode.myKey, passphrase);
-            else await setUpEncryption(userId, passphrase, { reset: mode.name === "reset" });
+            else await setUpEncryption(userId, newPassphrase, { reset: mode.name === "reset" });
             forgetChatKeys();
             go({ name: "ready" });
         } catch (submitError) {
@@ -109,10 +110,7 @@ const EncryptionGate = ({ children }: { children: ReactNode }) => {
                 // Set up on another browser in the meantime
                 recheck();
             } else {
-                setError({
-                    on: "passphrase",
-                    text: submitError instanceof WrongPassphraseError ? submitError.message : errorMessage(submitError),
-                });
+                setError(submitError instanceof WrongPassphraseError ? submitError.message : errorMessage(submitError));
             }
         } finally {
             setBusy(false);
@@ -151,18 +149,18 @@ const EncryptionGate = ({ children }: { children: ReactNode }) => {
 
     const copy = {
         create: {
-            title: "Choose a passphrase",
-            subtitle: "Your messages are encrypted on your device. The passphrase lets you read them when you log in somewhere new. We never see it, and we can't recover it.",
-            submit: "Turn on encryption",
+            title: "Save your passphrase",
+            subtitle: "Your messages are locked on your device. When you log in on another one, this passphrase opens them. We never see it and can't recover it, so keep it somewhere safe.",
+            submit: "Continue to your chats",
         },
         reset: {
             title: "Start over with a new key",
-            subtitle: "Pick a new passphrase. Your contacts will switch to your new key.",
+            subtitle: "This new passphrase replaces the old one. Save it somewhere safe: we never see it and can't recover it.",
             submit: "Make a new key",
         },
         unlock: {
             title: "Enter your passphrase",
-            subtitle: "This browser needs your key to read and send encrypted messages.",
+            subtitle: "It's the one you saved when you made your account. This device needs it to read and send your messages.",
             submit: "Unlock",
         },
     }[mode.name];
@@ -181,28 +179,34 @@ const EncryptionGate = ({ children }: { children: ReactNode }) => {
                             This is the shared demo account, so its passphrase is filled in for you.
                         </p>
                     )}
-                    <PasswordInput
-                        label="Passphrase"
-                        value={passphrase}
-                        onChange={(e) => setPassphrase(e.currentTarget.value)}
-                        autoComplete={mode.name === "unlock" ? "current-password" : "new-password"}
-                        description={mode.name === "unlock" ? undefined : `At least ${MIN_LENGTH} characters. A few random words work well.`}
-                        error={error?.on === "passphrase" ? error.text : undefined}
-                        size="md"
-                        data-autofocus
-                        autoFocus
-                        required
-                    />
-                    {mode.name !== "unlock" && (
+                    {mode.name === "unlock" ? (
                         <PasswordInput
-                            label="Confirm passphrase"
-                            value={confirm}
-                            onChange={(e) => setConfirm(e.currentTarget.value)}
-                            autoComplete="new-password"
-                            error={error?.on === "confirm" ? error.text : undefined}
+                            label="Passphrase"
+                            description={isDemo ? undefined : "Capitals and dashes don't matter, unless you chose your own passphrase."}
+                            value={passphrase}
+                            onChange={(e) => setPassphrase(e.currentTarget.value)}
+                            autoComplete="off"
+                            error={error}
                             size="md"
+                            data-autofocus
+                            autoFocus
                             required
                         />
+                    ) : (
+                        !isDemo && (
+                            <>
+                                <SavePassphrase passphrase={newPassphrase} username={username} />
+                                <Checkbox
+                                    label="I've saved it somewhere safe"
+                                    checked={saved}
+                                    onChange={(e) => {
+                                        setSaved(e.currentTarget.checked);
+                                        setError(null);
+                                    }}
+                                    error={error}
+                                />
+                            </>
+                        )
                     )}
                     <Button type="submit" loading={busy} disabled={loggingOut} fullWidth size="md" mt={4}>
                         {copy.submit}
@@ -210,9 +214,10 @@ const EncryptionGate = ({ children }: { children: ReactNode }) => {
                     {logOutButton}
                 </Stack>
             </form>
-            {mode.name === "unlock" && (
+            {/* A reset would lock every other visitor out of the demo chats */}
+            {mode.name === "unlock" && !isDemo && (
                 <p className="auth-switch">
-                    Forgot your passphrase?{" "}
+                    Lost your passphrase?{" "}
                     <button type="button" className="gate-link" onClick={() => go({ name: "reset" })}>
                         Make a new key
                     </button>
