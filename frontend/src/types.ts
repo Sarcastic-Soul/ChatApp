@@ -181,6 +181,12 @@ interface TypingPayload {
     isGroupChat: boolean;
 }
 
+// Which tab of which user a call event came from
+export interface CallTab {
+    userId: string;
+    tabId: string;
+}
+
 export interface ServerToClientEvents {
     getOnlineUsers: (userIds: string[]) => void;
     newMessage: (message: Message) => void;
@@ -191,21 +197,27 @@ export interface ServerToClientEvents {
     chatTimer: (data: { conversationId: string; disappearAfter: number }) => void;
     typing: (data: TypingEvent) => void;
     stopTyping: (data: TypingEvent) => void;
-    incomingCall: (data: {
-        from: string;
-        callerName: string;
-        callerPic: string;
-        signal: RTCSessionDescriptionInit;
-        callType: CallType;
-    }) => void;
-    callAccepted: (signal: RTCSessionDescriptionInit) => void;
-    callEnded: () => void;
-    iceCandidate: (candidate: RTCIceCandidateInit) => void;
-    peerVideoToggled: (isVideoOff: boolean) => void;
+    incomingCall: (
+        data: {
+            from: string;
+            callerName: string;
+            callerPic: string;
+            signal: RTCSessionDescriptionInit;
+            callType: CallType;
+        },
+        from: CallTab,
+    ) => void;
+    callAccepted: (signal: RTCSessionDescriptionInit, from: CallTab) => void;
+    // Another tab of this user answered or declined the caller's call
+    callHandled: (caller: CallTab) => void;
+    callEnded: (from: CallTab) => void;
+    iceCandidate: (candidate: RTCIceCandidateInit, from: CallTab) => void;
+    peerVideoToggled: (isVideoOff: boolean, from: CallTab) => void;
 }
 
 // The server checks each payload against backend/validation/socketEvents.ts
-// and drops it if `to` is missing
+// and drops it if `to` is missing. Call events go to one tab of that user
+// when toTab is set, and to all their tabs when it isn't.
 export interface ClientToServerEvents {
     callUser: (data: {
         userToCall: string;
@@ -215,10 +227,10 @@ export interface ClientToServerEvents {
         callerPic?: string;
         callType: CallType;
     }) => void;
-    answerCall: (data: { to?: string; signal: RTCSessionDescriptionInit }) => void;
-    endCall: (data: { to?: string }) => void;
-    iceCandidate: (data: { to?: string; candidate: RTCIceCandidateInit }) => void;
-    toggleVideo: (data: { to?: string; isVideoOff: boolean }) => void;
+    answerCall: (data: { to: string; toTab?: string; signal: RTCSessionDescriptionInit }) => void;
+    endCall: (data: { to: string; toTab?: string }) => void;
+    iceCandidate: (data: { to: string; toTab?: string; candidate: RTCIceCandidateInit }) => void;
+    toggleVideo: (data: { to: string; toTab?: string; isVideoOff: boolean }) => void;
     typing: (data: TypingPayload) => void;
     stopTyping: (data: TypingPayload) => void;
     joinGroup: (groupId: string) => void;

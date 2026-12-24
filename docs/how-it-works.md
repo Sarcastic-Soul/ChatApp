@@ -36,7 +36,8 @@
 
 - Each socket joins a room named after its user ID, plus one room per group the user is in.
 - When a message is sent, edited, deleted or reacted to, the API saves it and then sends the change to the right rooms.
-- A user with several tabs open gets updates in all of them.
+- A user with several tabs open gets updates in all of them, including their own messages, edits and deletes. The tab that sent a message knows its `clientId`, so it doesn't show twice.
+- Reading a chat in one tab clears its unread count in the others.
 
 ## Delivery
 
@@ -199,6 +200,9 @@ The server searches the rest: call logs, and messages from before encryption was
 ## Calls
 
 - The two browsers swap WebRTC offers, answers and ICE candidates through the socket server, then send audio and video straight to each other.
+- **Several tabs:** a call rings in every tab the other person has open. Each tab has its own ID, and once one tab answers, the server sends everything else for that call only between the two tabs in it. The other tabs get `callHandled` and stop ringing.
+- If two tabs answer at the same moment, the caller's browser takes the first answer and ends the call for the second.
+- The tab ID is made by the browser rather than taken from the socket, because a socket gets a new ID each time it reconnects.
 - **STUN:** Google's STUN servers help each browser find its public address.
 - **TURN:** when both people sit behind strict NATs (mobile data, office Wi-Fi), a direct path often can't be found. The backend hands out short-lived TURN relay credentials from Cloudflare or Metered (`GET /api/calls/ice-servers`).
 - The provider key stays on the server. The browser only sees credentials that expire within a day.

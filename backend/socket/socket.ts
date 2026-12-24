@@ -6,7 +6,7 @@ import type { Types } from "mongoose";
 import type { z } from "zod";
 import Conversation from "../models/conversation.model.ts";
 import { allowedOrigins } from "../config/allowedOrigins.ts";
-import { socketEvents, type SocketEventName } from "../validation/socketEvents.ts";
+import { socketEvents, tabIdSchema, type SocketEventName } from "../validation/socketEvents.ts";
 import { requireEnv } from "../config/env.ts";
 import { errorMessage } from "../utils/errorMessage.ts";
 import { memoryPresence, type Presence } from "./presence.ts";
@@ -14,7 +14,7 @@ import { memoryPresence, type Presence } from "./presence.ts";
 type Id = Types.ObjectId | string;
 
 // Set by the auth middleware below for every connected socket
-type SocketData = { userId: string };
+type SocketData = { userId: string; tabId: string };
 
 const app = express();
 
@@ -40,20 +40,22 @@ export const emitToUser = (userId: Id | null | undefined, event: string, payload
     if (userId) io.to(userId.toString()).emit(event, payload);
 };
 
-// Sends to everyone in a chat: the group room, or each person in a 1-on-1
-// chat except `skipUserId` (usually the person who made the change)
+// One browser tab. The user id is part of the name, so nobody can join or
+// name another person's tab by copying its id.
+const tabRoom = (userId: Id, tabId: string) => `${userId}:${tabId}`;
+
+// Sends to everyone in a chat: the group room, or both people in a 1-on-1
+// chat. That includes the person who made the change, for their other tabs.
 export const emitToChat = (
     conversation: { _id: Types.ObjectId; isGroupChat?: boolean | null; participants: Types.ObjectId[] },
     event: string,
     payload: unknown,
-    skipUserId?: Id,
 ) => {
     if (conversation.isGroupChat) {
         io.to(conversation._id.toString()).emit(event, payload);
         return;
     }
-    const skip = skipUserId?.toString();
-    const rooms = conversation.participants.map(String).filter((id) => id !== skip);
+    const rooms = conversation.participants.map(String);
     if (rooms.length) io.to(rooms).emit(event, payload);
 };
 
@@ -76,10 +78,14 @@ const emitOnlineUsers = async () => {
 // Sockets authenticate with a short-lived token from GET /api/auth/socket-token
 io.use((socket, next) => {
     try {
-        const { token } = socket.handshake.auth || {};
+        const { token, tabId } = socket.handshake.auth || {};
         const decoded = jwt.verify(token, requireEnv("JWT_SECRET")) as JwtPayload;
         if (decoded.scope !== "socket") throw new Error("Wrong token scope");
         socket.data.userId = decoded.userId.toString();
+        // The browser's own id for the tab, which stays the same when the
+        // connection drops and comes back; socket.id doesn't
+        const tab = tabIdSchema.safeParse(tabId);
+        socket.data.tabId = tab.success ? tab.data : socket.id;
         next();
     } catch {
         next(new Error("Unauthorized"));
@@ -87,9 +93,9 @@ io.use((socket, next) => {
 });
 
 io.on("connection", async (socket) => {
-    const { userId } = socket.data;
+    const { userId, tabId } = socket.data;
 
-    socket.join(userId);
+    socket.join([userId, tabRoom(userId, tabId)]);
     // Counted before the handlers below run, so a fast disconnect can't
     // be counted first
     const counted = presence.connect(userId).then(emitOnlineUsers, (error) =>
@@ -98,14 +104,14 @@ io.on("connection", async (socket) => {
 
     // Sends to a group room this socket belongs to, or to an online user.
     // Any other id (someone else's group, say) is ignored.
-    const relay = async (targetId: Id | null | undefined, event: string, payload?: unknown) => {
+    const relay = async (targetId: Id | null | undefined, event: string, ...payload: unknown[]) => {
         const target = targetId?.toString();
         if (!target) return;
         try {
             if (socket.rooms.has(target)) {
-                socket.to(target).emit(event, payload);
+                socket.to(target).emit(event, ...payload);
             } else if (await presence.isOnline(target)) {
-                io.to(target).emit(event, payload);
+                io.to(target).emit(event, ...payload);
             }
         } catch (error) {
             console.error(`Error relaying ${event}:`, errorMessage(error));
@@ -124,9 +130,23 @@ io.on("connection", async (socket) => {
         });
     };
 
-    // WebRTC Signaling Events
+    // WebRTC signaling. A call rings in every tab of the other person, and
+    // once one of them answers, it is between two tabs: `toTab` names the
+    // other one. Each event says which user and tab it came from.
+    const relayCall = (to: string, toTab: string | undefined, event: string, ...payload: unknown[]) => {
+        const from = { userId, tabId };
+        if (toTab) io.to(tabRoom(to, toTab)).emit(event, ...payload, from);
+        else relay(to, event, ...payload, from);
+    };
+
+    // This tab answered or declined, so the user's other tabs stop ringing.
+    // Tabs that aren't ringing for that caller ignore it.
+    const stopOtherTabs = (callerId: string, callerTab: string | undefined) => {
+        if (callerTab) socket.to(userId).emit("callHandled", { userId: callerId, tabId: callerTab });
+    };
+
     on("callUser", ({ userToCall, signalData, callerName, callerPic, callType }) => {
-        relay(userToCall, "incomingCall", {
+        relayCall(userToCall, undefined, "incomingCall", {
             signal: signalData,
             from: userId,
             callerName,
@@ -135,10 +155,16 @@ io.on("connection", async (socket) => {
         });
     });
 
-    on("answerCall", ({ to, signal }) => relay(to, "callAccepted", signal));
-    on("endCall", ({ to }) => relay(to, "callEnded"));
-    on("iceCandidate", ({ to, candidate }) => relay(to, "iceCandidate", candidate));
-    on("toggleVideo", ({ to, isVideoOff }) => relay(to, "peerVideoToggled", isVideoOff));
+    on("answerCall", ({ to, toTab, signal }) => {
+        relayCall(to, toTab, "callAccepted", signal);
+        stopOtherTabs(to, toTab);
+    });
+    on("endCall", ({ to, toTab }) => {
+        relayCall(to, toTab, "callEnded");
+        stopOtherTabs(to, toTab);
+    });
+    on("iceCandidate", ({ to, toTab, candidate }) => relayCall(to, toTab, "iceCandidate", candidate));
+    on("toggleVideo", ({ to, toTab, isVideoOff }) => relayCall(to, toTab, "peerVideoToggled", isVideoOff));
 
     // Typing Indicators. receiverId is the other user in a 1-on-1 chat; in a
     // group the event goes to the group room.

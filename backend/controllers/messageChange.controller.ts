@@ -121,7 +121,7 @@ export const editMessage = async (req: ValidatedRequest<typeof editMessageSchema
         }
 
         if (conversation) {
-            emitToChat(conversation, "messageEdited", populatedObj, userId);
+            emitToChat(conversation, "messageEdited", populatedObj);
         }
 
         res.status(200).json(populatedObj);
@@ -165,7 +165,7 @@ export const deleteMessage = async (req: ValidatedRequest<typeof messageIdSchema
         const conversation = await Conversation.findById(message.receiverId);
 
         if (conversation) {
-            emitToChat(conversation, "messageDeleted", populatedObj, userId);
+            emitToChat(conversation, "messageDeleted", populatedObj);
         }
 
         res.status(200).json(populatedObj);

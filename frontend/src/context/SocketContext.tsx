@@ -2,17 +2,18 @@ import { useState, useEffect, type ReactNode } from "react";
 import { useAuthContext } from "./useAuthContext";
 import { SocketContext } from "./useSocketContext";
 import io from "socket.io-client";
+import { tabId } from "../utils/tabId";
 import type { AppSocket } from "../types";
 
 // The socket server runs on the backend's own domain, so it can't read the
 // auth cookie. Each (re)connect fetches a short-lived token instead.
-const fetchSocketToken = async (cb: (data: { token: string | null }) => void) => {
+const fetchSocketToken = async (cb: (data: { token: string | null; tabId: string }) => void) => {
 	try {
 		const res = await fetch("/api/auth/socket-token");
 		const data = (await res.json()) as { token: string | null };
-		cb({ token: data.token });
+		cb({ token: data.token, tabId });
 	} catch {
-		cb({ token: null });
+		cb({ token: null, tabId });
 	}
 };
 

@@ -159,6 +159,94 @@ test("two people chat in real time", async ({ newContext }) => {
     await bobLaptop.context().close();
 });
 
+test("two tabs of one person stay in step", async ({ newContext }) => {
+    const alice = await (await newContext()).newPage();
+    const bobContext = await newContext();
+    const bob = await bobContext.newPage();
+    await signUp(alice, "Alice Tabs", `alicetabs_${stamp}`);
+    await signUp(bob, "Bob Tabs", `bobtabs_${stamp}`);
+    // The second tab shares the login and the unlocked key
+    const bobTwo = await bobContext.newPage();
+    await bobTwo.goto("/");
+    await expect(bobTwo.getByRole("navigation", { name: "Chats" })).toBeVisible();
+
+    const write = async (page, text) => {
+        await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+        await page.getByRole("button", { name: "Send" }).click();
+    };
+    const chats = (page) => page.getByRole("navigation", { name: "Chats" });
+
+    // A new message is unread in both tabs until one of them opens the chat
+    await alice.getByRole("button", { name: "New chat or group" }).click();
+    await alice.getByRole("menuitem", { name: "New chat" }).click();
+    await alice.getByRole("dialog").getByText("Bob Tabs").click();
+    await write(alice, "Are you there?");
+    for (const page of [bob, bobTwo]) await expect(chats(page).getByLabel("1 unread")).toBeVisible();
+    await chats(bob).getByText("Alice Tabs").click();
+    await expect(chats(bobTwo).getByLabel("1 unread")).toHaveCount(0);
+
+    // What he writes in one tab shows in the other, once, and isn't unread
+    await write(bob, "Written in tab one");
+    await expect(chats(bobTwo).getByText("Written in tab one")).toBeVisible();
+    await expect(chats(bobTwo).getByLabel(/unread/)).toHaveCount(0);
+    await chats(bobTwo).getByText("Alice Tabs").click();
+    await expect(bobTwo.getByRole("main").getByText("Written in tab one")).toBeVisible();
+    await write(bob, "And one more");
+    for (const page of [bob, bobTwo, alice]) {
+        await expect(page.getByRole("main").getByText("And one more")).toHaveCount(1);
+    }
+
+    // A call rings in both tabs; answering in one stops the other
+    const answer = (page) => page.getByRole("button", { name: "Answer" });
+    const hangUp = (page) => page.getByRole("button", { name: "End call" });
+    await alice.getByRole("button", { name: "Video call", exact: true }).click();
+    for (const page of [bob, bobTwo]) await expect(answer(page)).toBeVisible();
+    await answer(bobTwo).click();
+    await expect(answer(bob)).toHaveCount(0);
+    for (const page of [alice, bobTwo]) {
+        const remoteVideo = page.locator("video").first();
+        await expect.poll(() => remoteVideo.evaluate((video) => video.videoWidth)).toBeGreaterThan(0);
+    }
+    await expect(hangUp(bob)).toHaveCount(0);
+
+    // Closing the tab that isn't in the call doesn't end it
+    await bob.close({ runBeforeUnload: true });
+    await expect.poll(() => bob.isClosed()).toBe(true);
+    await expect(hangUp(alice)).toBeVisible();
+    await hangUp(bobTwo).click();
+    await expect(hangUp(alice)).toHaveCount(0);
+
+    // Declining in one tab stops the other, and the caller
+    const bobThree = await bobContext.newPage();
+    await bobThree.goto("/");
+    await expect(chats(bobThree)).toBeVisible();
+    await alice.getByRole("button", { name: "Voice call", exact: true }).click();
+    for (const page of [bobTwo, bobThree]) await expect(answer(page)).toBeVisible();
+    await bobThree.getByRole("button", { name: "Decline" }).click();
+    await expect(answer(bobTwo)).toHaveCount(0);
+    await expect(hangUp(alice)).toHaveCount(0);
+
+    // Hanging up before an answer stops every tab
+    await alice.getByRole("button", { name: "Voice call", exact: true }).click();
+    for (const page of [bobTwo, bobThree]) await expect(answer(page)).toBeVisible();
+    await hangUp(alice).click();
+    for (const page of [bobTwo, bobThree]) await expect(answer(page)).toHaveCount(0);
+
+    // Answering in both tabs at once leaves one of them in the call
+    await alice.getByRole("button", { name: "Video call", exact: true }).click();
+    for (const page of [bobTwo, bobThree]) await expect(answer(page)).toBeVisible();
+    await Promise.all([bobTwo, bobThree].map((page) => page.evaluate(() => {
+        [...document.querySelectorAll("button")].find((button) => button.textContent === "Answer").click();
+    })));
+    await expect.poll(async () => (await hangUp(bobTwo).count()) + (await hangUp(bobThree).count())).toBe(1);
+    await expect.poll(() => alice.locator("video").first().evaluate((video) => video.videoWidth)).toBeGreaterThan(0);
+    await hangUp(alice).click();
+    for (const page of [bobTwo, bobThree]) await expect(hangUp(page)).toHaveCount(0);
+
+    await alice.context().close();
+    await bobContext.close();
+});
+
 test("a group chat is encrypted for every member", async ({ newContext }) => {
     const people = [];
     for (const name of ["Dana", "Eli", "Farah"]) {

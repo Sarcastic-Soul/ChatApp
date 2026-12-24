@@ -19,6 +19,7 @@ const useListenMessages = () => {
         selectedConversation,
         markMessagesRead,
         noteMessage,
+        clearUnread,
         refreshPreview,
         updateConversation,
         addTypingUser,
@@ -34,22 +35,22 @@ const useListenMessages = () => {
                 !!selectedConversation &&
                 (newMessage.senderId === selectedConversation._id ||
                     newMessage.receiverId === selectedConversation._id);
-            // Group notices show as the preview but don't count as unread
-            noteMessage(newMessage, !isOpen && !newMessage.isSystem);
+            // The user's own messages come here too, for their other tabs
+            const fromMe = senderIdOf(newMessage.senderId) === authUser?._id;
+            // Those and group notices show as the preview but aren't unread
+            noteMessage(newMessage, !isOpen && !fromMe && !newMessage.isSystem);
             // The first message of a chat this browser hasn't listed yet
             const known = useConversation.getState().conversations.some((c) => c._id === newMessage.receiverId);
             if (!known) {
                 reloadConversations().catch((error) => console.error("Error loading chats:", error));
             }
 
-            // A notice about the user's own change comes back here too
-            const fromMe = senderIdOf(newMessage.senderId) === authUser?._id;
             if (!fromMe) void new Audio(notificationSound).play().catch(() => undefined);
 
             if (isOpen) {
                 newMessage.shouldShake = !fromMe;
                 addMessage(newMessage);
-                markAsRead(selectedConversation._id);
+                if (!fromMe) markAsRead(selectedConversation._id);
             }
         };
 
@@ -66,6 +67,11 @@ const useListenMessages = () => {
         };
 
         const handleMessagesRead = ({ conversationId, userId, upToSeq }: ReadReceipt) => {
+            // The user read the chat, maybe in another tab
+            if (userId === authUser?._id) {
+                clearUnread(conversationId);
+                return;
+            }
             if (
                 selectedConversation &&
                 selectedConversation._id === conversationId
@@ -138,6 +144,7 @@ const useListenMessages = () => {
         updateMessage,
         markMessagesRead,
         noteMessage,
+        clearUnread,
         refreshPreview,
         updateConversation,
         selectedConversation,

@@ -138,7 +138,7 @@ export const sendMessage = async (req: ValidatedRequest<typeof sendMessageSchema
 
         const populatedMessage = await readableMessage(newMessage);
 
-        emitToChat(conversation, "newMessage", populatedMessage, senderId);
+        emitToChat(conversation, "newMessage", populatedMessage);
 
         // People with no open tab get a push notification instead
         const online = await Promise.all(others.map((p) => isOnline(p)));
@@ -252,7 +252,7 @@ export const markMessagesAsRead = async (req: ValidatedRequest<typeof conversati
             { timestamps: false },
         );
 
-        emitToChat(conversation, "messagesRead", { conversationId, userId, upToSeq }, userId);
+        emitToChat(conversation, "messagesRead", { conversationId, userId, upToSeq });
 
         res.status(200).json({ message: "Messages marked as read" });
     } catch (error) {

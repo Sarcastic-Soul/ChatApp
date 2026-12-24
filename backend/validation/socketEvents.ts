@@ -8,6 +8,11 @@ import { objectId } from "./fields.ts";
 const target = objectId("Target");
 const signal = z.looseObject({});
 
+// Made by the browser, one per open tab
+export const tabIdSchema = z.string().regex(/^[\w-]{1,64}$/);
+// Left out until the call is answered: before that, events go to every tab
+const toTab = tabIdSchema.optional();
+
 const typing = z.object({
     conversationId: objectId("Conversation id"),
     receiverId: objectId("Receiver id").nullish(),
@@ -22,10 +27,10 @@ export const socketEvents = {
         callerPic: z.string().max(2048).default(""),
         callType: z.enum(["audio", "video"]).default("video"),
     }),
-    answerCall: z.object({ to: target, signal }),
-    endCall: z.object({ to: target }),
-    iceCandidate: z.object({ to: target, candidate: signal }),
-    toggleVideo: z.object({ to: target, isVideoOff: z.boolean() }),
+    answerCall: z.object({ to: target, toTab, signal }),
+    endCall: z.object({ to: target, toTab }),
+    iceCandidate: z.object({ to: target, toTab, candidate: signal }),
+    toggleVideo: z.object({ to: target, toTab, isVideoOff: z.boolean() }),
     typing,
     stopTyping: typing,
     joinGroup: objectId("Group id"),

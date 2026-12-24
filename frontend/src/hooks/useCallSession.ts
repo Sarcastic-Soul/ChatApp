@@ -9,6 +9,7 @@ import useCallControls from "./useCallControls";
 import { openCallMedia } from "../utils/call/media";
 import { createPeer } from "../utils/call/peer";
 import { sendCallLog } from "../utils/call/callLog";
+import { addressOf, type CallPartner } from "../utils/call/partner";
 import type { CallType } from "../types";
 
 // Holds the state of the current voice or video call and the actions to
@@ -31,6 +32,9 @@ const useCallSession = (): CallContextValue => {
     const [isVideoOff, setIsVideoOff] = useState(false);
     const [remoteVideoOff, setRemoteVideoOff] = useState(false);
 
+    // Set for as long as this tab is in a call or ringing. A new call gets a
+    // new object, so code that waited can tell if its call is still on.
+    const partnerRef = useRef<CallPartner | null>(null);
     const connectionRef = useRef<RTCPeerConnection | null>(null);
     const localVideoRef = useRef<HTMLVideoElement>(null);
     const remoteVideoRef = useRef<HTMLVideoElement>(null);
@@ -43,7 +47,7 @@ const useCallSession = (): CallContextValue => {
 
     useCallSignaling({
         socket,
-        call,
+        partnerRef,
         connectionRef,
         pendingCandidates,
         callStartTimeRef,
@@ -61,6 +65,7 @@ const useCallSession = (): CallContextValue => {
             sendCallLog(call.userToCall, call.callType, callStartTimeRef.current, addMessage);
         }
 
+        partnerRef.current = null;
         callStartTimeRef.current = null;
         setCallEnded(false);
 
@@ -93,10 +98,15 @@ const useCallSession = (): CallContextValue => {
         endCallCleanupRef.current = endCallCleanup;
     });
 
-    const setupMedia = async (isVideo = true) => {
+    const setupMedia = async (partner: CallPartner, isVideo = true) => {
         setIsVideoOff(!isVideo);
         const media = await openCallMedia(isVideo);
         if (!media) return null;
+        // The call ended, or another tab took it, during the camera prompt
+        if (partnerRef.current !== partner) {
+            media.stream.getTracks().forEach((track) => track.stop());
+            return null;
+        }
 
         setLocalStream(media.stream);
         streamRef.current = media.stream;
@@ -107,10 +117,12 @@ const useCallSession = (): CallContextValue => {
         return media.stream;
     };
 
-    // Builds the peer connection for a call with the given user
-    const connectPeer = async (stream: MediaStream, otherUserId: string) => {
+    // Builds the peer connection for a call, unless it ended meanwhile
+    const connectPeer = async (stream: MediaStream, partner: CallPartner) => {
+        const configuration = await getConfiguration();
+        if (partnerRef.current !== partner) return null;
         const peer = createPeer({
-            configuration: await getConfiguration(),
+            configuration,
             stream,
             onRemoteStream: (remote) => {
                 setRemoteStream(remote);
@@ -119,7 +131,7 @@ const useCallSession = (): CallContextValue => {
                 }
             },
             onIceCandidate: (candidate) => {
-                socket?.emit("iceCandidate", { to: otherUserId, candidate });
+                socket?.emit("iceCandidate", { ...addressOf(partner), candidate });
             },
         });
         connectionRef.current = peer;
@@ -127,13 +139,19 @@ const useCallSession = (): CallContextValue => {
     };
 
     const callUser = async (userToCallId: string, callType: CallType = "video") => {
-        const isVideo = callType === "video";
-        const stream = await setupMedia(isVideo);
-        if (!stream) return;
+        if (partnerRef.current) return;
+        const partner: CallPartner = { userId: userToCallId, ringing: false };
+        partnerRef.current = partner;
+        const stream = await setupMedia(partner, callType === "video");
+        if (!stream) {
+            if (partnerRef.current === partner) partnerRef.current = null;
+            return;
+        }
 
         setIsCalling(true);
         setCallEnded(false);
-        const peer = await connectPeer(stream, userToCallId);
+        const peer = await connectPeer(stream, partner);
+        if (!peer) return;
 
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
@@ -151,13 +169,15 @@ const useCallSession = (): CallContextValue => {
     };
 
     const answerCall = async () => {
-        const { signal, from } = call;
-        if (!signal || !from) return;
+        const { signal } = call;
+        const partner = partnerRef.current;
+        if (!signal || !partner) return;
         setCallAccepted(true);
-        const stream = await setupMedia();
+        const stream = await setupMedia(partner);
         if (!stream) return;
 
-        const peer = await connectPeer(stream, from);
+        const peer = await connectPeer(stream, partner);
+        if (!peer) return;
 
         await peer.setRemoteDescription(new RTCSessionDescription(signal));
         const answer = await peer.createAnswer();
@@ -168,26 +188,18 @@ const useCallSession = (): CallContextValue => {
         });
         pendingCandidates.current = [];
 
-        socket?.emit("answerCall", { signal: answer, to: from });
+        partner.ringing = false;
+        socket?.emit("answerCall", { signal: answer, ...addressOf(partner) });
     };
 
     const leaveCall = () => {
-        if (call.from || call.userToCall) {
-            socket?.emit("endCall", { to: call.from || call.userToCall });
-        }
-        endCallCleanup();
-    };
-
-    const rejectCall = () => {
-        if (call.from) {
-            socket?.emit("endCall", { to: call.from });
-        }
+        if (partnerRef.current) socket?.emit("endCall", addressOf(partnerRef.current));
         endCallCleanup();
     };
 
     const { toggleMute, toggleVideo } = useCallControls({
         socket,
-        call,
+        partnerRef,
         streamRef,
         setIsMuted,
         setIsVideoOff,
@@ -204,7 +216,8 @@ const useCallSession = (): CallContextValue => {
         callUser,
         answerCall,
         leaveCall,
-        rejectCall,
+        // The same event: the caller's tab ends, and other tabs stop ringing
+        rejectCall: leaveCall,
         localVideoRef,
         remoteVideoRef,
         isMuted,

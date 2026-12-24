@@ -159,9 +159,9 @@ The full write-up, with the delivery, scaling and encryption details, is in [doc
 
 | Suite | Size | Runs on |
 | --- | --- | --- |
-| Backend | 193 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
-| Frontend | 94 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
-| End to end | 8 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the production build of the app |
+| Backend | 201 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
+| Frontend | 100 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
+| End to end | 9 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the production build of the app |
 
 GitHub Actions runs all three suites, ESLint and the production build on every push. What each suite checks is in [docs/testing.md](docs/testing.md).
 

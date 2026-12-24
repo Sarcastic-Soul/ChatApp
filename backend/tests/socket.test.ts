@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { io as connect } from "socket.io-client";
 import type { AddressInfo } from "node:net";
 import jwt from "jsonwebtoken";
 import { server } from "../app.ts";
-import { cipher, createUser, sendSealed } from "./helpers.ts";
+import { cipher, createUser, editSealed, sendSealed } from "./helpers.ts";
 
 let url;
 const sockets = [];
@@ -45,8 +46,8 @@ const noEvent = (socket, event, ms = 300) =>
         }, ms);
     });
 
-const open = (token) => {
-    const socket = connect(url, { auth: { token }, transports: ["websocket"], reconnection: false });
+const open = (token, tabId?: string) => {
+    const socket = connect(url, { auth: { token, tabId }, transports: ["websocket"], reconnection: false });
     sockets.push(socket);
     return socket;
 };
@@ -58,6 +59,14 @@ const onlineUser = async (overrides = {}) => {
     const socket = open(body.token);
     await nextEvent(socket, "connect");
     return { ...user, socket };
+};
+
+// Opens one more tab for a user
+const openTab = async (user, tabId?: string) => {
+    const { body } = await user.agent.get("/api/auth/socket-token");
+    const socket = open(body.token, tabId);
+    await nextEvent(socket, "connect");
+    return socket;
 };
 
 beforeAll(async () => {
@@ -109,12 +118,14 @@ describe("live events", () => {
         expect(await online).toEqual(expect.arrayContaining([alice.user._id, bob.user._id, dave.user._id]));
     });
 
-    test("a new message reaches the receiver only", async () => {
+    test("a new message reaches both people in the chat and nobody else", async () => {
         const received = nextEvent(bob.socket, "newMessage");
+        const own = nextEvent(alice.socket, "newMessage");
         const notCarol = noEvent(carol.socket, "newMessage");
         await sendSealed(alice, chatId, { message: "live hello" });
 
         expect(await received).toMatchObject({ message: cipher("live hello"), receiverId: chatId });
+        expect(await own).toMatchObject({ message: cipher("live hello"), receiverId: chatId });
         await notCarol;
     });
 
@@ -167,13 +178,10 @@ describe("live events", () => {
             callType: "audio",
         });
 
-        const accepted = nextEvent(alice.socket, "callAccepted");
-        bob.socket.emit("answerCall", { to: alice.user._id, signal: { type: "answer" } });
-        expect(await accepted).toEqual({ type: "answer" });
-
+        // Hanging up before anyone answers
         const ended = nextEvent(bob.socket, "callEnded");
         alice.socket.emit("endCall", { to: bob.user._id });
-        await ended;
+        expect(await ended).toEqual({ userId: alice.user._id, tabId: alice.socket.id });
     });
 
     test("group messages reach members who were added while online", async () => {
@@ -238,5 +246,127 @@ describe("live events", () => {
         const offline = eventMatching(alice.socket, "getOnlineUsers", (ids) => !ids.includes(erin.user._id));
         secondTab.disconnect();
         await offline;
+    });
+});
+
+describe("several tabs", () => {
+    // Each person has two tabs open; `first` is the one that acts
+    let alice, bob, chatId;
+
+    const withTabs = async (fullName) => {
+        const user = await createUser({ fullName });
+        const name = fullName.toLowerCase();
+        return { ...user, first: await openTab(user, `${name}-1`), second: await openTab(user, `${name}-2`) };
+    };
+    const tab = (person, socket) => ({ userId: person.user._id, tabId: socket.auth.tabId });
+
+    // Resolves with every argument of the next `event`
+    const nextArgs = (socket, event, ms = 2000): Promise<any[]> =>
+        new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`No "${event}" within ${ms}ms`)), ms);
+            socket.once(event, (...args) => {
+                clearTimeout(timer);
+                resolve(args);
+            });
+        });
+
+    const ring = async () => {
+        const ringing = [bob.first, bob.second].map((socket) => nextArgs(socket, "incomingCall"));
+        alice.first.emit("callUser", { userToCall: bob.user._id, signalData: { type: "offer" }, callType: "audio" });
+        return Promise.all(ringing);
+    };
+
+    beforeAll(async () => {
+        alice = await withTabs("Alice");
+        bob = await withTabs("Bob");
+        const res = await sendSealed(alice, bob.user._id, { message: "first" });
+        chatId = res.body.newConversation._id;
+    });
+
+    test("your own message, edit and delete show up in your other tab", async () => {
+        const added = nextEvent(alice.second, "newMessage");
+        const clientId = randomUUID();
+        const sent = await sendSealed(alice, chatId, { message: "from tab one", clientId });
+        const id = sent.body.newMessage._id;
+        expect(await added).toMatchObject({ _id: id, clientId });
+
+        const edited = nextEvent(alice.second, "messageEdited");
+        await editSealed(alice, chatId, id, "changed");
+        expect(await edited).toMatchObject({ _id: id, message: cipher("changed") });
+
+        const deleted = nextEvent(alice.second, "messageDeleted");
+        await alice.agent.delete(`/api/messages/delete/${id}`).expect(200);
+        expect(await deleted).toMatchObject({ _id: id, isDeleted: true });
+    });
+
+    test("reading a chat is announced to the reader's other tab", async () => {
+        const read = nextEvent(bob.second, "messagesRead");
+        await bob.agent.post(`/api/messages/read/${chatId}`).expect(200);
+        expect(await read).toMatchObject({ conversationId: chatId, userId: bob.user._id });
+    });
+
+    test("a call rings in every tab and says which tab is calling", async () => {
+        for (const [, caller] of await ring()) expect(caller).toEqual(tab(alice, alice.first));
+    });
+
+    test("answering goes to the calling tab only, and the other tab stops ringing", async () => {
+        await ring();
+        const accepted = nextArgs(alice.first, "callAccepted");
+        const handled = nextEvent(bob.second, "callHandled");
+        const quiet = [noEvent(alice.second, "callAccepted"), noEvent(bob.first, "callHandled")];
+        bob.first.emit("answerCall", { to: alice.user._id, toTab: "alice-1", signal: { type: "answer" } });
+
+        expect(await accepted).toEqual([{ type: "answer" }, tab(bob, bob.first)]);
+        expect(await handled).toEqual(tab(alice, alice.first));
+        await Promise.all(quiet);
+    });
+
+    test("once answered, call events stay between the two tabs", async () => {
+        const sends = [
+            ["iceCandidate", { candidate: { candidate: "x" } }, "iceCandidate"],
+            ["toggleVideo", { isVideoOff: true }, "peerVideoToggled"],
+            ["endCall", {}, "callEnded"],
+        ] as const;
+        for (const [event, payload, received] of sends) {
+            const arrives = nextArgs(bob.first, received);
+            const quiet = noEvent(bob.second, received);
+            alice.first.emit(event, { to: bob.user._id, toTab: "bob-1", ...payload });
+            expect((await arrives).at(-1)).toEqual(tab(alice, alice.first));
+            await quiet;
+        }
+    });
+
+    test("declining ends the call for the caller and stops the other tab ringing", async () => {
+        await ring();
+        const ended = nextEvent(alice.first, "callEnded");
+        const handled = nextEvent(bob.second, "callHandled");
+        bob.first.emit("endCall", { to: alice.user._id, toTab: "alice-1" });
+        expect(await ended).toEqual(tab(bob, bob.first));
+        expect(await handled).toEqual(tab(alice, alice.first));
+    });
+
+    test("a tab that reconnects is still reached", async () => {
+        const before = bob.first.id;
+        bob.first.disconnect();
+        const { body } = await bob.agent.get("/api/auth/socket-token");
+        bob.first.auth = { token: body.token, tabId: "bob-1" };
+        const back = nextEvent(bob.first, "connect");
+        bob.first.connect();
+        await back;
+        expect(bob.first.id).not.toBe(before);
+
+        const ended = nextEvent(bob.first, "callEnded");
+        alice.first.emit("endCall", { to: bob.user._id, toTab: "bob-1" });
+        await ended;
+    });
+
+    test("nobody can take over another person's tab by using its id", async () => {
+        const mallory = await createUser();
+        const copy = await openTab(mallory, "bob-1");
+        const quiet = noEvent(copy, "callEnded");
+        const ended = nextEvent(bob.first, "callEnded");
+        alice.first.emit("endCall", { to: bob.user._id, toTab: "bob-1" });
+        await ended;
+        await quiet;
     });
 });

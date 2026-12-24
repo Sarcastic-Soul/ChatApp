@@ -1,10 +1,10 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { AppSocket } from "../types";
-import type { CallState } from "../context/useCallContext";
+import { addressOf, type CallPartner } from "../utils/call/partner";
 
 interface CallControlsOptions {
     socket: AppSocket | null;
-    call: CallState;
+    partnerRef: RefObject<CallPartner | null>;
     streamRef: RefObject<MediaStream | null>;
     setIsMuted: Dispatch<SetStateAction<boolean>>;
     setIsVideoOff: Dispatch<SetStateAction<boolean>>;
@@ -13,7 +13,7 @@ interface CallControlsOptions {
 // The mute and camera buttons of a call.
 const useCallControls = ({
     socket,
-    call,
+    partnerRef,
     streamRef,
     setIsMuted,
     setIsVideoOff,
@@ -38,9 +38,9 @@ const useCallControls = ({
                 setIsVideoOff(!videoTrack.enabled);
 
                 // Notify the other peer
-                if (call.from || call.userToCall) {
+                if (partnerRef.current) {
                     socket?.emit("toggleVideo", {
-                        to: call.from || call.userToCall,
+                        ...addressOf(partnerRef.current),
                         isVideoOff: !videoTrack.enabled,
                     });
                 }
