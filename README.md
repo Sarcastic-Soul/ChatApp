@@ -1,59 +1,27 @@
-<h1 align="center">ChatApp</h1>
+# ChatApp
 
-<p align="center">
-  A full-stack real-time chat app with group chats, voice notes, and peer-to-peer voice and video calls.<br>
-  Messages, photos, videos and voice notes are end-to-end encrypted in the browser, so the server stores data it can't read.
-</p>
+A real-time chat app with group chats, voice notes and video calls, where messages and media are end-to-end encrypted in the browser.
 
-<p align="center">
-  <a href="https://chatapp-e2e.vercel.app/"><img alt="Live demo" src="https://img.shields.io/badge/Live_demo-chatapp--e2e-111?style=flat-square&logo=vercel"></a>
-  <a href="https://github.com/Sarcastic-Soul/ChatApp/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Sarcastic-Soul/ChatApp/ci.yml?style=flat-square&label=tests"></a>
-  <a href="https://github.com/Sarcastic-Soul/ChatApp/actions/workflows/keep-alive.yml"><img alt="Keep backend awake" src="https://img.shields.io/github/actions/workflow/status/Sarcastic-Soul/ChatApp/keep-alive.yml?style=flat-square&label=backend%20ping"></a>
-</p>
+[Live app](https://chatapp-e2e.vercel.app/) · [Demo video](https://chatapp-e2e.vercel.app/docs/demo.mp4) · [API reference](https://chatapp-e2e.vercel.app/docs/) · [How it works](docs/how-it-works.md)
 
-<p align="center">
-  <img alt="React 19" src="https://img.shields.io/badge/React-19-222?style=flat-square&logo=react">
-  <img alt="Node 24" src="https://img.shields.io/badge/Node-24-222?style=flat-square&logo=nodedotjs">
-  <img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-Mongoose_9-222?style=flat-square&logo=mongodb">
-  <img alt="Socket.io" src="https://img.shields.io/badge/Socket.io-4-222?style=flat-square&logo=socketdotio">
-</p>
+[![CI](https://github.com/Sarcastic-Soul/ChatApp/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarcastic-Soul/ChatApp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<p align="center">
-  <a href="https://chatapp-e2e.vercel.app/docs/demo.mp4">Demo video</a> ·
-  <a href="#try-it">Try it</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#tech-stack">Tech stack</a> ·
-  <a href="#run-it-locally">Run it locally</a> ·
-  <a href="#testing">Testing</a> ·
-  <a href="https://chatapp-e2e.vercel.app/docs/">API reference</a> ·
-  <a href="docs/deployment.md">Deployment</a>
-</p>
+![ChatApp, an end-to-end encrypted chat app, showing a group chat with photos and reactions](docs/cover.png)
 
-<p align="center">
-  <a href="https://chatapp-e2e.vercel.app/docs/demo.mp4">
-    <img alt="Watch the 2.5 minute demo video" src="./screenshots/demo-poster.jpg">
-  </a><br>
-  <sub>Demo video (2.5 minutes): every feature, then the stack and architecture. Click to play.</sub>
-</p>
+## Demo video
 
-<p align="center">
-  <img alt="ChatApp group chat" src="./screenshots/chat_ss.png">
-</p>
+<a href="https://chatapp-e2e.vercel.app/docs/demo.mp4"><img alt="Watch the 2.5 minute demo video" src="./screenshots/demo-poster.jpg"></a>
 
-<table>
-  <tr>
-    <td width="40%"><img alt="A chat with a photo, a video and an audio clip" src="./screenshots/media.png"></td>
-    <td width="40%"><img alt="A group chat in dark mode" src="./screenshots/dark.png"></td>
-    <td width="20%"><img alt="A group chat on a phone" src="./screenshots/mobile.png"></td>
-  </tr>
-  <tr>
-    <td align="center">Photos, video and audio</td>
-    <td align="center">Dark mode</td>
-    <td align="center">On a phone</td>
-  </tr>
-</table>
+2.5 minutes: every feature, then the stack and architecture. Click to play.
+
+## Why it is interesting
+
+- **The server cannot read your messages.** ECDH P-256 and AES-GCM in the Web Crypto API encrypt text, photos, videos and voice notes before they leave the browser.
+- **Messages survive bad networks.** Offline messages wait in an outbox and are sent once, in the same order on every device.
+- **Chats open from an IndexedDB cache:** 104 ms instead of 407 ms on a simulated 3G network ([benchmark](docs/testing.md#cache-benchmark)).
+- **Runs on several servers**, joined through Redis, with a [k6 load test](docs/testing.md#load-test).
+- **Tested:** 206 backend, 100 frontend and 9 browser tests run in GitHub Actions.
 
 ## Try it
 
@@ -69,6 +37,47 @@ Good to know:
 - **Alice's chats show every feature**: photos, a video, an audio clip, replies, reactions, edited, deleted and forwarded messages, call logs and two groups.
 - **Demo chats are end-to-end encrypted too.** The seed script makes a key for everyone. Only the sample photos, video and audio are public stock files.
 - **To see how sign-up works**, make two accounts of your own. Each gets its own passphrase to save.
+
+## Architecture
+
+<p align="center">
+  <img alt="ChatApp architecture: the parts inside the browser and the server, the services they use, and the four steps a message takes" src="./docs/architecture.svg">
+</p>
+
+## How it works
+
+| Topic | In one line |
+| --- | --- |
+| [Requests](docs/how-it-works.md#requests) | Vercel serves the app and forwards `/api/*` to Render |
+| [Login](docs/how-it-works.md#login) | JWT in an `HttpOnly` cookie, plus a 5-minute token for the socket |
+| [Real-time updates](docs/how-it-works.md#real-time-updates) | One socket room per user and per group |
+| [Delivery](docs/how-it-works.md#delivery) | Outbox, client-made IDs and per-chat sequence numbers |
+| [Several servers](docs/how-it-works.md#several-servers) | Redis joins the Socket.IO servers together |
+| [End-to-end encryption](docs/how-it-works.md#end-to-end-encryption) | Keys made in the browser; the server only sees ciphertext |
+| [Encryption at rest](docs/how-it-works.md#encryption-at-rest) | AES-256-CBC for text the server can read |
+| [Search](docs/how-it-works.md#search) | In the browser for messages, on the server for call logs and old plain messages |
+| [Input checks](docs/how-it-works.md#input-checks) | zod schemas on every route and socket event |
+| [Calls](docs/how-it-works.md#calls) | WebRTC between browsers, with STUN and TURN |
+| [Notifications](docs/how-it-works.md#notifications) | Web Push with VAPID keys and a service worker |
+| [Magic reply](docs/how-it-works.md#magic-reply) | Last 10 messages go to Groq for a draft |
+| [Uploads](docs/how-it-works.md#uploads) | Browser uploads straight to Cloudinary |
+
+The full write-up, with the delivery, scaling and encryption details, is in [docs/how-it-works.md](docs/how-it-works.md).
+
+## Run it locally
+
+You need Docker with Compose. One command starts MongoDB, the backend and the frontend:
+
+```bash
+git clone https://github.com/Sarcastic-Soul/ChatApp.git
+cd ChatApp
+docker compose up --build -d
+docker compose exec backend node seed.ts   # demo users, password123
+```
+
+Then open http://localhost:8080 and log in as `alice`.
+
+Running without Docker, the three-server setup, every script and the environment variables are in [docs/development.md](docs/development.md).
 
 ## Features
 
@@ -119,31 +128,24 @@ Good to know:
 - Works on phones, with larger tap targets on touch screens
 - Respects the "reduce motion" system setting
 
-## Architecture
+## Screenshots
 
 <p align="center">
-  <img alt="ChatApp architecture: the parts inside the browser and the server, the services they use, and the four steps a message takes" src="./docs/architecture.svg">
+  <img alt="ChatApp group chat" src="./screenshots/chat_ss.png">
 </p>
 
-## How it works
-
-| Topic | In one line |
-| --- | --- |
-| [Requests](docs/how-it-works.md#requests) | Vercel serves the app and forwards `/api/*` to Render |
-| [Login](docs/how-it-works.md#login) | JWT in an `HttpOnly` cookie, plus a 5-minute token for the socket |
-| [Real-time updates](docs/how-it-works.md#real-time-updates) | One socket room per user and per group |
-| [Delivery](docs/how-it-works.md#delivery) | Outbox, client-made IDs and per-chat sequence numbers |
-| [Several servers](docs/how-it-works.md#several-servers) | Redis joins the Socket.IO servers together |
-| [End-to-end encryption](docs/how-it-works.md#end-to-end-encryption) | Keys made in the browser; the server only sees ciphertext |
-| [Encryption at rest](docs/how-it-works.md#encryption-at-rest) | AES-256-CBC for text the server can read |
-| [Search](docs/how-it-works.md#search) | In the browser for messages, on the server for call logs and old plain messages |
-| [Input checks](docs/how-it-works.md#input-checks) | zod schemas on every route and socket event |
-| [Calls](docs/how-it-works.md#calls) | WebRTC between browsers, with STUN and TURN |
-| [Notifications](docs/how-it-works.md#notifications) | Web Push with VAPID keys and a service worker |
-| [Magic reply](docs/how-it-works.md#magic-reply) | Last 10 messages go to Groq for a draft |
-| [Uploads](docs/how-it-works.md#uploads) | Browser uploads straight to Cloudinary |
-
-The full write-up, with the delivery, scaling and encryption details, is in [docs/how-it-works.md](docs/how-it-works.md).
+<table>
+  <tr>
+    <td width="40%"><img alt="A chat with a photo, a video and an audio clip" src="./screenshots/media.png"></td>
+    <td width="40%"><img alt="A group chat in dark mode" src="./screenshots/dark.png"></td>
+    <td width="20%"><img alt="A group chat on a phone" src="./screenshots/mobile.png"></td>
+  </tr>
+  <tr>
+    <td align="center">Photos, video and audio</td>
+    <td align="center">Dark mode</td>
+    <td align="center">On a phone</td>
+  </tr>
+</table>
 
 ## Tech stack
 
@@ -152,20 +154,22 @@ The full write-up, with the delivery, scaling and encryption details, is in [doc
 | Frontend | React 19, TypeScript, Vite 8, Mantine 9, React Router 8, Zustand 5, Motion, Phosphor Icons, Socket.io client, `idb` |
 | Backend | Node.js 24, TypeScript (run by Node directly), Express 5, Socket.io 4, Mongoose 9, zod 4, JWT, bcrypt, helmet, `express-rate-limit`, `leo-profanity` |
 | Services | MongoDB, Cloudinary, Groq, Google STUN, Cloudflare TURN |
-| Hosting | Vercel (frontend and `/api` proxy), Render (API and sockets), GitHub Actions (keep-alive ping) |
-| Tooling | Docker Compose, nginx, Redis, k6, pnpm, Vitest, supertest, mongodb-memory-server, ESLint 10 (flat config, typescript-eslint), GitHub Actions CI, D2 |
+| Hosting | Vercel (frontend and `/api` proxy), Render (API and sockets), GitHub Actions (deploys the backend after tests pass) |
+| Tooling | Docker Compose, nginx, Redis, k6, pnpm, Vitest, supertest, mongodb-memory-server, ESLint 10 (flat config, typescript-eslint), GitHub Actions CI |
 
 ## Testing
 
 | Suite | Size | Runs on |
 | --- | --- | --- |
-| Backend | 201 tests, about 86% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
+| Backend | 206 tests, about 90% line coverage | Vitest, `supertest`, `mongodb-memory-server`, real `socket.io-client` sockets |
 | Frontend | 100 tests | Vitest, Testing Library on jsdom, `fake-indexeddb`, real Web Crypto |
 | End to end | 9 tests in real browsers | Playwright, the real backend on an in-memory MongoDB, and the production build of the app |
 
 GitHub Actions runs all three suites, ESLint and the production build on every push. What each suite checks is in [docs/testing.md](docs/testing.md).
 
 ### Benchmarks
+
+Both were measured before end-to-end encryption became always on, so current runs also include encrypting and decrypting.
 
 **Opening a chat, with and without the IndexedDB cache** (median of 10 runs, 50 messages):
 
@@ -186,21 +190,6 @@ GitHub Actions runs all three suites, ESLint and the production build on every p
 | 3 servers + Redis | 250 pairs, 125 msg/s | 7,231 | 2 | 8 ms | 766 ms | 1,572 ms |
 
 How these were measured, and how to read them, is in [docs/testing.md](docs/testing.md#cache-benchmark).
-
-## Run it locally
-
-You need Docker with Compose. One command starts MongoDB, the backend and the frontend:
-
-```bash
-git clone https://github.com/Sarcastic-Soul/ChatApp.git
-cd ChatApp
-docker compose up --build -d
-docker compose exec backend node seed.ts   # demo users, password123
-```
-
-Then open http://localhost:8080 and log in as `alice`.
-
-Running without Docker, the three-server setup, every script and the environment variables are in [docs/development.md](docs/development.md).
 
 ## More documentation
 
